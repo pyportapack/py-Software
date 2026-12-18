@@ -1,0 +1,73 @@
+py-IrfanView - Come completare l'installazione / How to complete the setup
+==========================================================================
+py-PortaPack - py-Software collection - https://pyportapack.github.io/
+
+ITALIANO
+
+Il pacchetto contiene solo il launcher: IrfanView, i plugin e la lingua
+italiana non si possono ridistribuire e vanno scaricati dal sito ufficiale.
+Questa cartella (Bin\IrfanView) e' quella in cui metterli.
+
+1. Da https://www.irfanview.com/64bit.htm scarica le versioni ZIP (non gli
+   installer EXE) di:
+   - "IrfanView-64 English", per esempio iview476_x64.zip;
+   - "IrfanView-64 PlugIns", per esempio iview476_plugins_x64.zip.
+   Se il browser mostra "Click again to start Download", clicca di nuovo il
+   link: il primo file scaricato potrebbe essere solo quella pagina.
+   Il sito riporta lo SHA-256 di ogni file, per controllarlo.
+
+2. Estrai iview4xx_x64.zip in questa cartella: deve risultare
+   Bin\IrfanView\i_view64.exe (con le cartelle Languages, Plugins, ecc.).
+
+3. Estrai iview4xx_plugins_x64.zip nella cartella Bin\IrfanView\Plugins
+   (i file .dll vanno direttamente in Plugins).
+
+4. Da https://www.irfanview.com/languages.htm scarica il file ZIP della lingua
+   Italian (irfanview_lang_italian.zip) ed estrai Italian.dll e IP_Italian.lng
+   nella cartella Bin\IrfanView\Languages.
+
+5. Avvia py-IrfanView.exe. Le impostazioni vanno in User\IrfanView e al primo
+   avvio la lingua e' gia' l'italiano.
+   Apri una volta Opzioni > Proprieta' (tasto P): IrfanView converte il suo
+   INI in Unicode, come chiede il suo #readme_zip_users.txt.
+
+Per aggiornare IrfanView ripeti i passi 1-4 con i nuovi file: le impostazioni
+in User\IrfanView restano. Se un programma installato ha associato i tipi di
+file a IrfanView, non e' questa copia: py-IrfanView non registra nulla nel
+sistema.
+
+Questo file si puo' cancellare.
+
+
+ENGLISH
+
+The package only contains the launcher: IrfanView, its plugins and the
+language files cannot be redistributed and must be downloaded from the
+official site. This folder (Bin\IrfanView) is where they go.
+
+1. From https://www.irfanview.com/64bit.htm download the ZIP versions (not the
+   EXE installers) of:
+   - "IrfanView-64 English", for example iview476_x64.zip;
+   - "IrfanView-64 PlugIns", for example iview476_plugins_x64.zip.
+   If the browser shows "Click again to start Download", click the link again:
+   the first downloaded file may be just that page.
+   The site lists the SHA-256 of each file, to check it.
+
+2. Extract iview4xx_x64.zip into this folder: you should get
+   Bin\IrfanView\i_view64.exe (with the Languages, Plugins, ... folders).
+
+3. Extract iview4xx_plugins_x64.zip into Bin\IrfanView\Plugins
+   (the .dll files go directly into Plugins).
+
+4. Optional, for another language: from https://www.irfanview.com/languages.htm
+   download its ZIP file and extract it into Bin\IrfanView\Languages, then
+   choose it in Options > Change language (py-IrfanView starts in Italian).
+
+5. Start py-IrfanView.exe. Settings are kept in User\IrfanView.
+   Open Options > Properties (P key) once: IrfanView converts its INI to
+   Unicode, as its #readme_zip_users.txt asks.
+
+To update IrfanView repeat steps 1-4 with the new files: the settings in
+User\IrfanView are kept. py-IrfanView registers nothing in the system.
+
+This file can be deleted.
