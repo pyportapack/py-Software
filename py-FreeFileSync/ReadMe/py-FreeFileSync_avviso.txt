@@ -1,0 +1,47 @@
+py-FreeFileSync - AVVISO / NOTICE
+=================================
+
+ITALIANO
+
+FreeFileSync e' un software di Florian Bauer (Zenju)
+(https://freefilesync.org/), distribuito secondo i suoi termini.
+"FreeFileSync" e il suo logo sono dei rispettivi proprietari.
+
+py-FreeFileSync e' soltanto un launcher (py-Launch + un file INI), nato come
+utilita' per uso personale all'interno di py-Software:
+
+- non e' affiliato a FreeFileSync ne' da esso approvato o supportato;
+- non contiene FreeFileSync ne' alcuna sua parte;
+- non modifica FreeFileSync e non aggira licenze, attivazioni o limitazioni
+  (per esempio quelle della Donation Edition);
+- non intende violare alcuna licenza, marchio o altro diritto.
+
+FreeFileSync va scaricato dal sito ufficiale e usato secondo i suoi termini.
+Chi usa py-FreeFileSync ne e' responsabile.
+
+Se ritieni che questo launcher non sia consentito o violi i tuoi diritti,
+apri una segnalazione su https://github.com/pyportapack/py-Software e verra'
+rimosso.
+
+
+ENGLISH
+
+FreeFileSync is software by Florian Bauer (Zenju)
+(https://freefilesync.org/), distributed under its own terms.
+"FreeFileSync" and its logo belong to their respective owners.
+
+py-FreeFileSync is only a launcher (py-Launch + an INI file), made for
+personal use within py-Software:
+
+- it is not affiliated with, endorsed or supported by FreeFileSync;
+- it does not contain FreeFileSync or any part of it;
+- it does not modify FreeFileSync or bypass licenses, activation or
+  limitations (for example those of the Donation Edition);
+- no infringement of any license, trademark or other right is intended.
+
+Download FreeFileSync from the official site and use it under its terms.
+Users of py-FreeFileSync are responsible for their own use.
+
+If you believe this launcher is not allowed or infringes your rights, open
+an issue at https://github.com/pyportapack/py-Software and it will be
+removed.
