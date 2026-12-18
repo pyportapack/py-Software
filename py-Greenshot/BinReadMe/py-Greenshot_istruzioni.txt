@@ -1,0 +1,65 @@
+py-Greenshot - Come completare l'installazione / How to complete the setup
+==========================================================================
+py-PortaPack - py-Software collection - https://pyportapack.github.io/
+
+ITALIANO
+
+Il pacchetto contiene solo il launcher: Greenshot va scaricato dal sito
+ufficiale. Questa cartella (Bin\Greenshot) e' quella in cui metterlo.
+
+1. Da https://github.com/greenshot/greenshot/releases/latest (link anche da
+   https://getgreenshot.org/downloads/) scarica la versione PORTABLE, per
+   esempio Greenshot-PORTABLE-1.3.328-RELEASE.zip, non l'INSTALLER.
+   Evita le "continuous build" (pre-release). La pagina della release riporta
+   lo SHA-256 di ogni file, per controllarlo.
+
+2. Estrai lo zip in questa cartella: deve risultare
+   Bin\Greenshot\Greenshot.exe, con le cartelle Languages, Plugins e Help.
+   Le lingue, italiano compreso, e i plugin sono gia' nello zip.
+   Lascia il greenshot.ini dello zip: e' quello che attiva la modalita'
+   portatile, e il launcher lo sostituisce con le tue impostazioni.
+
+3. Se sul PC c'e' gia' un Greenshot in esecuzione (anche installato), chiudilo
+   dall'icona nell'area di notifica: Greenshot accetta una sola istanza.
+
+4. Avvia py-Greenshot.exe: le impostazioni vanno in User\Greenshot e al primo
+   avvio la lingua e' gia' l'italiano.
+   L'opzione "Esegui Greenshot all'avvio del sistema" (Impostazioni >
+   Generali) scrive nel registro di Windows del PC: per una copia portatile
+   e' meglio lasciarla spenta.
+
+Per aggiornare Greenshot ripeti i passi 1-2 con il nuovo zip: le impostazioni
+in User\Greenshot restano.
+
+Questo file si puo' cancellare.
+
+
+ENGLISH
+
+The package only contains the launcher: Greenshot must be downloaded from the
+official site. This folder (Bin\Greenshot) is where it goes.
+
+1. From https://github.com/greenshot/greenshot/releases/latest (also linked
+   from https://getgreenshot.org/downloads/) download the PORTABLE version,
+   for example Greenshot-PORTABLE-1.3.328-RELEASE.zip, not the INSTALLER.
+   Avoid the "continuous build" pre-releases. The release page lists the
+   SHA-256 of each file, to check it.
+
+2. Extract the zip into this folder: you should get
+   Bin\Greenshot\Greenshot.exe, with the Languages, Plugins and Help folders.
+   Languages and plugins are already in the zip.
+   Keep the zip's greenshot.ini: it turns on portable mode, and the launcher
+   replaces it with your settings.
+
+3. If a Greenshot is already running on the PC (installed ones too), quit it
+   from its notification area icon: Greenshot allows a single instance.
+
+4. Start py-Greenshot.exe: settings are kept in User\Greenshot and the first
+   start is in Italian (change it in the Settings).
+   The "Launch Greenshot on startup" option writes to the PC's Windows
+   registry: better keep it off for a portable copy.
+
+To update Greenshot repeat steps 1-2 with the new zip: the settings in
+User\Greenshot are kept.
+
+This file can be deleted.

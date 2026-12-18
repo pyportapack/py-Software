@@ -1,0 +1,43 @@
+py-Greenshot - AVVISO / NOTICE
+==============================
+
+ITALIANO
+
+Greenshot e' un programma libero del Greenshot team (https://getgreenshot.org/),
+rilasciato sotto la GNU General Public License v3.
+"Greenshot" e il suo logo appartengono ai rispettivi proprietari.
+
+py-Greenshot e' soltanto un launcher (py-Launch + un file INI), nato come
+utilita' personale all'interno di py-Software:
+
+- non e' affiliato al Greenshot team ne' da esso approvato o supportato;
+- non contiene Greenshot, nessuna sua parte e nemmeno il suo logo;
+- non modifica Greenshot;
+- non intende violare alcuna licenza, marchio o altro diritto.
+
+Greenshot va scaricato dal sito ufficiale e usato secondo la sua licenza.
+Chi usa py-Greenshot ne e' responsabile.
+
+Se ritieni che qualcosa in questo progetto violi i tuoi diritti, apri una
+segnalazione su https://github.com/pyportapack/py-Software e verra' rimosso.
+
+
+ENGLISH
+
+Greenshot is free software by the Greenshot team (https://getgreenshot.org/),
+released under the GNU General Public License v3.
+"Greenshot" and its logo belong to their respective owners.
+
+py-Greenshot is only a launcher (py-Launch + an INI file), made as a personal
+utility within py-Software:
+
+- it is not affiliated with, endorsed or supported by the Greenshot team;
+- it does not contain Greenshot, any part of it, or its logo;
+- it does not modify Greenshot;
+- no infringement of any license, trademark or other right is intended.
+
+Download Greenshot from the official site and use it under its license.
+Users of py-Greenshot are responsible for their own use.
+
+If you believe something in this project infringes your rights, open an
+issue at https://github.com/pyportapack/py-Software and it will be removed.
