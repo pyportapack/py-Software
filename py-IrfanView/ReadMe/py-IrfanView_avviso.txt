@@ -11,7 +11,9 @@ py-IrfanView e' soltanto un launcher (py-Launch + un file INI), nato come
 utilita' personale all'interno di py-Software:
 
 - non e' affiliato a Irfan Skiljan ne' da lui approvato o supportato;
-- non contiene IrfanView, i suoi plugin, le sue traduzioni o il suo logo;
+- non contiene IrfanView, i suoi plugin o le sue traduzioni; l'icona di
+  py-IrfanView.exe e' quella del programma, usata solo per riconoscerlo, e non
+  e' inclusa nei sorgenti;
 - non modifica IrfanView e non aggira licenze, registrazioni o limitazioni;
 - non intende violare alcuna licenza, marchio o altro diritto.
 
@@ -34,7 +36,9 @@ py-IrfanView is only a launcher (py-Launch + an INI file), made as a personal
 utility within py-Software:
 
 - it is not affiliated with, endorsed or supported by Irfan Skiljan;
-- it does not contain IrfanView, its plugins, its translations or its logo;
+- it does not contain IrfanView, its plugins or its translations; the icon of
+  py-IrfanView.exe is the program's own, used only to identify it, and is not
+  included in the sources;
 - it does not modify IrfanView or bypass licenses, registration or limitations;
 - no infringement of any license, trademark or other right is intended.
 
