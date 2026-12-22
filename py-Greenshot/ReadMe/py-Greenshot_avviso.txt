@@ -11,7 +11,8 @@ py-Greenshot e' soltanto un launcher (py-Launch + un file INI), nato come
 utilita' personale all'interno di py-Software:
 
 - non e' affiliato al Greenshot team ne' da esso approvato o supportato;
-- non contiene Greenshot, nessuna sua parte e nemmeno il suo logo;
+- non contiene Greenshot; l'icona di py-Greenshot.exe e' quella del programma,
+  usata solo per riconoscerlo, e non e' inclusa nei sorgenti;
 - non modifica Greenshot;
 - non intende violare alcuna licenza, marchio o altro diritto.
 
@@ -32,7 +33,8 @@ py-Greenshot is only a launcher (py-Launch + an INI file), made as a personal
 utility within py-Software:
 
 - it is not affiliated with, endorsed or supported by the Greenshot team;
-- it does not contain Greenshot, any part of it, or its logo;
+- it does not contain Greenshot; the icon of py-Greenshot.exe is the program's
+  own, used only to identify it, and is not included in the sources;
 - it does not modify Greenshot;
 - no infringement of any license, trademark or other right is intended.
 
