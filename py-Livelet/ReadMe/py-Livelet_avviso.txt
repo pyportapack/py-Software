@@ -11,7 +11,8 @@ py-Livelet e' soltanto un launcher (py-Launch + un file INI), nato come
 utilita' personale all'interno di py-Software:
 
 - non e' affiliato a Icona s.r.l. ne' da essa approvato o supportato;
-- non contiene LivecareSupport, nessuna sua parte e nemmeno il suo logo;
+- non contiene LivecareSupport; l'icona di py-Livelet.exe e' quella del
+  programma, usata solo per riconoscerlo, e non e' inclusa nei sorgenti;
 - non modifica LivecareSupport e non aggira licenze, attivazioni o limitazioni;
 - non intende violare alcuna licenza, marchio o altro diritto.
 
@@ -34,7 +35,8 @@ py-Livelet is only a launcher (py-Launch + an INI file), made as a personal
 utility within py-Software:
 
 - it is not affiliated with, endorsed or supported by Icona s.r.l.;
-- it does not contain LivecareSupport, any part of it, or its logo;
+- it does not contain LivecareSupport; the icon of py-Livelet.exe is the
+  program's own, used only to identify it, and is not included in the sources;
 - it does not modify LivecareSupport or bypass licenses, activation or
   limitations;
 - no infringement of any license, trademark or other right is intended.
