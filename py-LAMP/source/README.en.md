@@ -1,0 +1,127 @@
+# py-LAMP 1.0b1
+
+> **Beta version.** Try it, but keep a copy of important sites and databases.
+
+Portable Apache, PHP, MariaDB, MySQL, Redis and Mailpit for the
+[py-PortaPack](https://pyportapack.github.io/) suite. · [Versione italiana](README.md)
+
+## What it does
+
+- Runs a web server on your PC, even from a USB stick, with nothing to install
+  and no administrator rights. It only answers this PC (`127.0.0.1`).
+- Each site has its own address, `http://name.localhost`, without touching the
+  Windows hosts file.
+- **Each site has its own PHP version and SQL engine**, and different versions
+  run together. Change them in the site list; if a version is missing, py-LAMP
+  asks whether to install it.
+- **Mailpit** catches the mail sent by all sites and shows it in the browser: no
+  message is really delivered.
+- **Redis** and **opcache** are ready for sites that need speed.
+- Imports sites from **Laragon 6**, **Laragon 8** and **XAMPP** by copying them:
+  nothing changes in the source folder.
+- Creates new sites: empty, empty with a database, WordPress, Joomla, Moodle,
+  e107, Laravel, or from an archive (zip, tgz, 7z) or a folder.
+  Each program is an INI file: to add one, create another in
+  `User\LAMP\recipes`; `LEGGIMI.txt` there (Italian) explains the format.
+
+py-LAMP manages servers and sites. Editor, Git, database client and file
+transfer are left to the other programs of the suite, such as py-VSCodium,
+py-Git, py-HeidiSQL and py-WinSCP.
+
+## Versions
+
+| | Included | One click to install |
+|---|---|---|
+| Apache | 2.4 | |
+| PHP | 8.4 | 5.6 to 8.6 |
+| MariaDB | 11.8 | 10.11, 11.4, 12.3 and 13.1 |
+| MySQL | | 8.0, 8.4 and 9.7 |
+| Mailpit | 1.35 | |
+| Redis | 8.12, with the extension for PHP 7.4 to 8.6 | |
+
+Extra versions come from the official sites and are checked against their
+SHA-256 digest. PHP older than 7.4 cannot connect to MySQL 8.4 or later: py-LAMP
+says so and changes nothing.
+
+## How to use it
+
+1. Start `py-LAMP.exe` and press **Start the servers**.
+2. **New site** or **Import**.
+3. **Open** shows the site in the browser. The `⋯` button has the folder, the
+   terminal, the database details and deletion.
+
+Closing the window hides it and the servers keep running: the icon near the
+clock stops them and exits. Use **Exit** before removing the USB stick.
+
+If port 80 or 3306 is busy, py-LAMP tells you which program uses it and suggests
+another one.
+
+### Mailpit and Redis
+
+Turn them on and off with their checkbox, next to the servers or in the menu of
+the icon near the clock. **Open Mailpit** shows the messages received.
+
+While Mailpit is on it catches the mail of PHP (`mail()`), WordPress and
+Laravel, even if the site is set to use another SMTP server; the same goes for
+Moodle sites created by py-LAMP. Other programs with their own SMTP server must
+be pointed to `127.0.0.1`, port `1025`, no password. A Laravel site with a
+cached configuration (`config:cache`) uses that one.
+
+Redis answers at `127.0.0.1`, port `6379`, and all sites share it: give each site
+its own prefix. Sites receive the address and port in the `REDIS_HOST` and
+`REDIS_PORT` variables.
+
+### The first visit is slower
+
+PHP compiles the pages the first time and then reuses them, even after the
+servers restart. Large programs such as Moodle can take several seconds on the
+first visit.
+
+### Importing from Laragon or XAMPP
+
+Close Laragon or XAMPP, choose its folder and pick the sites. For each one the
+files and the database are copied, the addresses are updated in the copy and the
+table rows are compared with the source. If one site fails, the others go on.
+
+### Terminal
+
+**Open a terminal** opens Git Bash from py-Git in the site folder, with the
+site's PHP, Composer and database client ready; Node too, if the suite has
+py-NodeJS.
+
+## Where the data is
+
+| Folder in `py-PortaPack` | Contents |
+|---|---|
+| `Bin\LAMP` | program and included versions |
+| `Lib\LAMP` | downloaded versions |
+| `User\LAMP` | settings, logs |
+| `User\LAMP\www\<site>` | site files |
+| `User\LAMP\data\<site>` | data a program keeps outside the site, like Moodle |
+| `User\LAMP\db\<engine>\<site>` | databases |
+| `User\LAMP\mailpit`, `redis` | received messages and Redis data |
+| `User\LAMP\cache` | compiled PHP: can be deleted while the servers are stopped |
+| `User\LAMP\recipes` | recipes you add for new sites |
+
+An update only replaces `Bin\LAMP`.
+
+## Limits of 1.0b1
+
+- It is for working on your own PC, not for publishing sites: no HTTPS and no
+  network access.
+- Browsers recognise `name.localhost` addresses. A program that does not can use
+  `127.0.0.1` with the `Host` header.
+
+## Building
+
+The source is in `py-LAMP\source\` of
+[py-Software](https://github.com/pyportapack/py-Software). There `build.bat`, with
+64-bit Python 3.14, prepares the `LAMP` folder; the official zips
+to download and their digests are in `tools\bin.ini`. Tests: `python -m unittest`.
+The launcher is built separately, like the others in py-Software.
+
+## Licence
+
+GNU GPL v3 or later. By Daniele Lolli (UncleDan) feat. Claude Code. The bundled
+programs have their own licences: see [LICENZE.txt](LICENZE.txt). py-LAMP is not
+a product of Laragon or XAMPP.

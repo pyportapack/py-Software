@@ -1,0 +1,65 @@
+RICETTE DEI NUOVI SITI DI PY-LAMP
+=================================
+Un file .ini = un tipo di sito nella finestra "Nuovo sito", senza ricompilare.
+
+Le ricette incluse sono in Bin\LAMP\recipes (un aggiornamento le sostituisce).
+Le tue vanno in User\LAMP\recipes: basta creare il file .ini e riaprire la
+finestra. Con lo stesso Name di una inclusa, vale la tua.
+
+ATTENZIONE: una ricetta puo' avviare comandi PHP sul PC. Usa solo ricette di cui
+ti fidi.
+
+[Recipe]
+Name=        nome mostrato (obbligatorio)
+Kind=        WordPress, Joomla, Moodle, e107, Laravel, PHP...; vuoto: riconosciuto
+Public=      sottocartella pubblica (public); vuoto: riconosciuta
+Php=         versione minima, o minima-massima (8.2-8.4); lo stesso per
+MariaDB=     MariaDB e
+MySQL=       MySQL
+Database=    true: crea database e utente
+AskDatabase= true: la procedura nel browser chiede i dati del database
+DataDir=     true: cartella dei dati FUORI dal sito, User\LAMP\data\<sito>
+
+[Source]     da dove arrivano i file: uno solo fra
+Url=         indirizzo https dell'archivio (zip, tgz, tar.gz, tar.bz2, tar.xz, 7z)
+Hash=        impronta SHA-256 o SHA-1, o l'indirizzo che la pubblica;
+             none: nessun controllo (il pannello lo segnala)
+GitHub=      progetto/nome: ultima versione pubblicata, con
+Asset=       espressione regolare del nome del file
+Composer=    pacchetto da creare con Composer
+             e, per gli archivi:
+Strip=       livelli di cartelle da togliere: 0 nessuno, 1 il primo, 2 i primi
+             due...; auto (predefinito): la cartella che contiene tutto, se c'e'
+Folder=      estrae solo il contenuto di questa cartella; * vale un nome
+             qualsiasi (*/upload)
+
+I file del sito vanno in User\LAMP\www\<sito>.
+
+[Steps]      passi in ordine di numero; gli argomenti si separano con " | "
+N=copy A | B                  copia un file
+N=template MODELLO | FILE     scrive FILE da un modello accanto alla ricetta
+N=replace FILE | VECCHIO | NUOVO         sostituisce un testo (\n a capo, \t tab)
+N=env FILE | NOME | VALORE    imposta una riga NOME=VALORE
+N=php ARG | ARG...            avvia il PHP del sito nella sua cartella
+
+I percorsi partono dalla cartella del sito e non possono uscirne; {data}/...
+indica la cartella dei dati.
+
+SEGNAPOSTO, nei passi e nei modelli
+{name} {url} {host} {folder} {data} {db} {db_user} {db_password} {db_host}
+{db_port} {db_type} (mariadb o mysql) {random:N} (N caratteri casuali)
+{php:data} lo stesso valore fra apici, pronto per un file PHP
+Nei passi una graffa vera si scrive doppia: {{ }}. Nei modelli restano come sono.
+
+ESEMPIO
+[Recipe]
+Name=Mio programma
+Php=8.1
+Database=true
+[Source]
+Url=https://example.com/mio-programma.7z
+Hash=none
+Strip=2
+[Steps]
+1=copy config.sample.php | config.php
+2=replace config.php | DBNAME | {db}
