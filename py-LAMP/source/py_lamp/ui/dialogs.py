@@ -170,13 +170,7 @@ class NewSite(QDialog):
     def check(self) -> None:
         name, kind = self.name.text(), self.kind.currentData()
         if kind == FROM_FILES and self.sender() is self.path and self.path.text():
-            saved = archives.saved(self.path.text())
-            self.form.setRowVisible(self.sql_row, not saved)
-            self._suggest(saved.get('Name') or re.sub(r'(?i)(\.tar)?\.(zip|7z|tgz|tar|gz|bz2|xz)$', '',
-                                                      os.path.basename(self.path.text())))
-            for combo, key in ((self.php, 'Php'), (self.engine, 'Engine')):
-                if saved.get(key) and combo.findData(saved[key]) >= 0:
-                    combo.setCurrentIndex(combo.findData(saved[key]))
+            self._suggest(re.sub(r'(?i)(\.tar)?\.(zip|7z|tgz|tar|gz|bz2|xz)$', '', os.path.basename(self.path.text())))
             name = self.name.text()
         error = ''
         if not valid_name(name):
@@ -190,7 +184,10 @@ class NewSite(QDialog):
         elif kind == FROM_FILES and not os.path.exists(self.path.text()):
             error = tr('Scegli l\'archivio o la cartella: si copia, l\'originale non si tocca.',
                        'Choose the archive or the folder: it is copied, the original is left alone.')
-        elif kind == FROM_FILES and self.form.isRowVisible(self.sql_row) and self.sql.text() and not os.path.isfile(self.sql.text()):
+        elif kind == FROM_FILES and archives.saved(self.path.text()):
+            error = tr('È il backup di un sito: usa "Ripristina sito da backup".',
+                       'This is a site backup: use "Restore site from backup".')
+        elif kind == FROM_FILES and self.sql.text() and not os.path.isfile(self.sql.text()):
             error = tr('Il file .sql non esiste.', 'The .sql file does not exist.')
         self.address.setText(f'http://{name}.localhost' if valid_name(name) else '')
         self.note.setText(error)
@@ -215,6 +212,85 @@ class NewSite(QDialog):
             ops.servers.reload_apache()
             return r
         return recipes.install(ops, self.recipes[kind], name, php, engine, report)
+
+
+class RestoreSite(QDialog):
+    """Un sito dal suo backup, con lo stesso nome o con un altro."""
+
+    def __init__(self, panel, path: str, saved: dict[str, str]):
+        super().__init__(panel)
+        self.panel, self.path = panel, path
+        self.setWindowTitle(tr('Ripristina sito da backup', 'Restore site from backup'))
+        self.setMinimumWidth(480)
+        self.name = QLineEdit(panel.ops.free(clean_name(saved['Name'])))
+        self.php = php_combo(panel, saved['Php'])
+        self.engine = engine_combo(panel, saved['Engine'] or panel.settings.engine)
+        self.address, self.note = QLabel(), QLabel()
+        self.note.setWordWrap(True)
+        form = self.form = QFormLayout()
+        form.addRow('Backup', QLabel(os.path.basename(path)))
+        form.addRow(tr('Sito', 'Site'), QLabel(saved['Name'] + (f" ({saved['Kind']})" if saved['Kind'] else '')))
+        form.addRow(tr('Nome', 'Name'), self.name)
+        form.addRow(tr('Indirizzo', 'Address'), self.address)
+        form.addRow('PHP', self.php)
+        form.addRow('SQL', self.engine)
+        form.setRowVisible(self.engine, bool(saved['Databases']))
+        form.addRow(self.note)
+        box, self.ok = buttons(self, tr('Ripristina', 'Restore'))
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(box)
+        self.name.textChanged.connect(self.check)
+        self.check()
+
+    def check(self) -> None:
+        name, error = self.name.text(), ''
+        if not valid_name(name):
+            error = tr('Nel nome solo lettere minuscole, cifre e trattini.',
+                       'The name can only have lowercase letters, digits and hyphens.')
+        elif name in self.panel.ops.taken():
+            error = tr('Esiste già un sito con questo nome.', 'A site with this name already exists.')
+        self.address.setText(f'http://{name}.localhost' if valid_name(name) else '')
+        self.note.setText(error)
+        self.ok.setEnabled(not error)
+
+    def needs(self) -> list[tuple[str, str]]:
+        out = [('php', self.php.currentData() or self.panel.settings.php)]
+        if self.form.isRowVisible(self.engine):
+            out.append(('sql', self.engine.currentData()))
+        return out
+
+    def create(self, report) -> Result:
+        r = self.panel.ops.import_site(Request(self.path, self.name.text(), php=self.php.currentData(),
+                                               engine=self.engine.currentData(), origin='backup'), None, report)
+        self.panel.ops.servers.reload_apache()
+        return r
+
+
+class DeleteSite(QMessageBox):
+    """Chiede prima il backup; answer: 'backup', 'delete' oppure ''."""
+
+    def __init__(self, parent, site):
+        text = tr(f'Eliminare il sito "{site.name}"? ', f'Delete the site "{site.name}"? ') + (
+            tr('Le cartelle www e data vanno nel Cestino.', 'The www and data folders go to the Recycle Bin.')
+            if site.data else tr('La cartella va nel Cestino.', 'The folder goes to the Recycle Bin.'))
+        super().__init__(QMessageBox.Icon.Question, 'py-LAMP', text + '\n\n' + tr(
+            'Vuoi fare prima il backup del sito?', 'Back up the site first?'),
+            QMessageBox.StandardButton.NoButton, parent)
+        self.first = self.addButton(tr('Backup ed elimina', 'Back up and delete'), QMessageBox.ButtonRole.AcceptRole)
+        self.only = self.addButton(tr('Elimina senza backup', 'Delete without backup'),
+                                   QMessageBox.ButtonRole.DestructiveRole)
+        cancel = self.addButton(tr('Annulla', 'Cancel'), QMessageBox.ButtonRole.RejectRole)
+        self.setDefaultButton(self.first)
+        self.setEscapeButton(cancel)
+        self.with_db = QCheckBox(tr('Elimina anche il database (si recupera solo dal backup)',
+                                    'Also delete the database (only a backup can bring it back)'), self)
+        if site.databases:
+            self.setCheckBox(self.with_db)
+
+    def answer(self) -> str:
+        self.exec()
+        return {self.first: 'backup', self.only: 'delete'}.get(self.clickedButton(), '')
 
 
 class ImportSites(QDialog):

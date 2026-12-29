@@ -222,15 +222,14 @@ class Sites:
     # --- salvataggio -----------------------------------------------------------
     def save_site(self, site: Site, path: str, report: Report = quiet) -> list[str]:
         """Tutto il sito in uno zip: www, data, database e impostazioni. Si
-        ripristina da "Nuovo sito", scegliendo lo zip. Restituisce i collegamenti
-        non salvati."""
+        ripristina con import_site. Restituisce i collegamenti non salvati."""
         trees = [('www', self.folder(site.name))]
         if site.data and os.path.isdir(self.data_folder(site)):
             trees.append(('data', self.data_folder(site)))
         for _, folder in trees:
             if (os.path.abspath(path) + os.sep).lower().startswith(os.path.abspath(folder).lower() + os.sep):
-                raise ServiceError(tr('Salva lo zip fuori dalle cartelle del sito.',
-                                      'Save the zip outside the site folders.'))
+                raise ServiceError(tr('Il backup va salvato fuori dalle cartelle del sito.',
+                                      'Save the backup outside the site folders.'))
         if not os.path.isdir(trees[0][1]):
             raise ServiceError(tr('La cartella del sito non c\'è più.', 'The site folder is gone.'))
         dumps, part = [], path + '.part'
@@ -246,7 +245,7 @@ class Sites:
                 'Name': site.name, 'Kind': site.kind, 'Public': site.public, 'Php': site.php,
                 'Engine': site.engine if site.databases else '', 'Databases': '|'.join(site.databases),
                 'Url': site.url(self.settings.http_port), 'Folder': self.folder(site.name)},
-                lambda d, t: report(tr(f'{site.name}: salvataggio', f'{site.name}: saving'), d, t))
+                lambda d, t: report(tr(f'{site.name}: backup', f'{site.name}: backup'), d, t))
             os.replace(part, path)
         finally:
             for p in (part, *(p for _, p in dumps)):

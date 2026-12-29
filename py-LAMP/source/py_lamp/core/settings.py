@@ -12,7 +12,7 @@ DEFAULT_PHP = '8.4'
 DEFAULT_ENGINE = 'mariadb-11.8'
 # Utente e password proteggono un sito dagli altri siti, non dalla rete: i server
 # rispondono solo a questo PC. Dalle opzioni se ne puo' scegliere un'altra.
-DB_PASSWORD = 'py-LAMP-RUL3Z!'
+DB_PASSWORD = '1Pa$$w0rd'
 NAME_RE = re.compile(r'[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?')
 
 

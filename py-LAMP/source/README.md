@@ -56,7 +56,7 @@ Apache, PHP, MariaDB, MySQL, Redis e Mailpit portatili per la suite
   cartella. Ogni programma è un file INI: per aggiungerne uno basta crearne un
   altro in `User\LAMP\recipes`, le istruzioni sono in `LEGGIMI.txt`.
 
-- **Salva un sito** in uno zip con i file, i dati e il database, e lo
+- Fa il **backup di un sito** in uno zip, con i file, i dati e il database, e lo
   ripristina.
 
 py-LAMP gestisce i server e i siti. Editor, Git, client per i database e
@@ -83,7 +83,7 @@ successivo: in quel caso py-LAMP lo dice e non cambia nulla.
 1. Avvia `py-LAMP.exe` e premi **Avvia i server**.
 2. **Nuovo sito** oppure **Importa**.
 3. **Apri** mostra il sito nel browser. Il pulsante `⋯` ha la cartella, il
-   terminale, i dati del database, il salvataggio e l'eliminazione.
+   terminale, i dati del database, il backup e l'eliminazione.
 
 Con la X la finestra si nasconde e i server restano accesi: l'icona vicino
 all'orologio li ferma ed esce. Prima di togliere la chiavetta usa **Esci**.
@@ -126,22 +126,23 @@ che può fare tutto, ma solo su quel database. Vale anche per i siti importati:
 nella copia il nome, l'utente e la password si aggiornano. Se il nome è già
 preso diventa `nome-2`; il nome di un utente si ferma a 32 caratteri.
 
-La password predefinita è `py-LAMP-RUL3Z!`, uguale per tutti i siti: i database
+La password predefinita è `1Pa$$w0rd`, uguale per tutti i siti: i database
 rispondono solo a questo PC. In **Opzioni** se ne può scegliere un'altra, che
 vale per i siti creati o importati da quel momento. Per cambiarla a un sito solo
 usa py-HeidiSQL (utente `root`, senza password) e poi scrivila nel file di
 configurazione del sito.
 
-### Salvare, ripristinare, eliminare
+### Backup, ripristino, eliminazione
 
-**Salva il sito** crea uno zip, di solito in `Documents\LAMP`, con i file (`www`),
-i dati (`data`), il database (`db`) e le versioni di PHP e SQL. Per
-ripristinarlo scegli **Nuovo sito**, "Da un archivio": può avere un altro nome,
+**Backup sito**, nel menu `⋯`, crea uno zip, di solito in `Documents\LAMP`, con i file (`www`),
+i dati (`data`), il database (`db`) e le versioni di PHP e SQL. **Ripristina
+sito da backup**, accanto a **Importa**, lo rimette a posto: può avere un altro nome,
 e gli indirizzi si aggiornano. Lo zip contiene anche la configurazione del sito
 con le sue password: non darlo a chi non deve vederle.
 
-**Elimina** manda i file e i dati nel Cestino. Il database si elimina solo con
-la sua casella, e non si può recuperare.
+**Elimina** chiede se fare prima il backup: se il backup non riesce non elimina
+nulla. Poi manda i file e i dati nel Cestino. Il database si elimina solo con
+la sua casella, e si recupera soltanto da un backup.
 
 ### Terminale
 

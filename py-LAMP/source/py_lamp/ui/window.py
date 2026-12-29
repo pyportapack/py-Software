@@ -25,8 +25,8 @@ from ..core.versions import engine_label, engines, php_versions
 from ..core.winapi import NO_WINDOW, port_owner
 from ..i18n import tr
 from . import style, worker
-from .dialogs import (Details, ImportSites, NewSite, Options, Results, Versions, ask, cell, engine_combo, php_combo,
-                      table)
+from .dialogs import (DeleteSite, Details, ImportSites, NewSite, Options, RestoreSite, Results, Versions, ask, cell,
+                      engine_combo, php_combo, table)
 
 # Serie mostrate anche senza aver aperto l'elenco delle versioni.
 KNOWN_PHP = ('8.6', '8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4', '7.3', '7.2', '7.1', '7.0', '5.6')
@@ -100,6 +100,7 @@ class Window(QMainWindow):
         bar = QHBoxLayout()
         bar.addWidget(self._button(tr('Nuovo sito', 'New site'), self.new_site))
         bar.addWidget(self._button(tr('Importa', 'Import'), self.import_sites))
+        bar.addWidget(self._button(tr('Ripristina sito da backup', 'Restore site from backup'), self.restore_site))
         if 'mail' in self.extra:
             bar.addWidget(self._button(tr('Apri Mailpit', 'Open Mailpit'), self.open_mail))
         bar.addStretch(1)
@@ -407,7 +408,7 @@ class Window(QMainWindow):
             m.addAction(tr('Dati del database...', 'Database details...'),
                         lambda: Details(self.front(), self.ops.details(site)).exec())
         m.addSeparator()
-        m.addAction(tr('Salva il sito...', 'Save the site...'), lambda: self.save_site(site))
+        m.addAction(tr('Backup sito...', 'Site backup...'), lambda: self.backup_site(site))
         m.addAction(tr('Elimina...', 'Delete...'), lambda: self.delete(site))
         return m
 
@@ -453,14 +454,35 @@ class Window(QMainWindow):
                          cwd=self.ops.folder(site.name), creationflags=NO_WINDOW)
 
     def new_site(self) -> None:
-        d = NewSite(self)
+        self._create(NewSite(self), tr('Creo il sito', 'Creating the site'))
+
+    def _backups(self) -> str:
+        folder = os.path.join(self.layout_.root, 'Documents', 'LAMP')
+        os.makedirs(folder, exist_ok=True)
+        return folder
+
+    def restore_site(self) -> None:
+        path = QFileDialog.getOpenFileName(self, tr('Backup da ripristinare', 'Backup to restore'), self._backups(),
+                                           'Zip (*.zip)')[0]
+        if not path:
+            return
+        path = os.path.normpath(path)
+        saved = archives.saved(path)
+        if not saved:
+            self.show_error(archives.ArchiveError(tr(
+                'Questo zip non è un backup di py-LAMP. Per crearne un sito usa "Nuovo sito", da un archivio.',
+                'This zip is not a py-LAMP backup. To make a site from it use "New site", from an archive.')))
+            return
+        self._create(RestoreSite(self, path, saved), tr('Ripristino il sito', 'Restoring the site'))
+
+    def _create(self, d, title: str) -> None:
         if not d.exec() or not self.require(d.needs()):
             return
         out = []
 
         def create(report):
             out[:] = [d.create(report)]
-        if self.attempt(tr('Creo il sito', 'Creating the site'), create, True):
+        if self.attempt(title, create, True):
             self.refresh()
             if out[0].warnings:
                 Results(self, out).exec()
@@ -484,37 +506,31 @@ class Window(QMainWindow):
         if out:
             Results(self, out).exec()
 
-    def save_site(self, site: Site) -> None:
-        folder = os.path.join(self.layout_.root, 'Documents', 'LAMP')
-        os.makedirs(folder, exist_ok=True)
+    def backup_site(self, site: Site, quiet: bool = False) -> bool:
+        """quiet: senza il messaggio finale, se poi il sito si elimina."""
         path = QFileDialog.getSaveFileName(
-            self.front(), tr('Salva il sito', 'Save the site'),
-            os.path.join(folder, f'{site.name}_{time.strftime("%Y%m%d-%H%M")}.zip'), 'Zip (*.zip)')[0]
+            self.front(), tr('Backup sito', 'Site backup'),
+            os.path.join(self._backups(), f'{site.name}_backup_{time.strftime("%Y%m%d-%H%M")}.zip'), 'Zip (*.zip)')[0]
         if not path:
-            return
+            return False
         out = []
-        if self.attempt(tr(f'Salvo {site.name}', f'Saving {site.name}'),
-                        lambda report: out.extend(self.ops.save_site(site, os.path.normpath(path), report)), True):
-            text = tr(f'Sito "{site.name}" salvato in:\n{os.path.normpath(path)}\n\n'
-                      'Per ripristinarlo: Nuovo sito, da un archivio.',
-                      f'Site "{site.name}" saved to:\n{os.path.normpath(path)}\n\n'
-                      'To restore it: New site, from an archive.')
+        if not self.attempt(tr(f'Backup di {site.name}', f'Backing up {site.name}'),
+                            lambda report: out.extend(self.ops.save_site(site, os.path.normpath(path), report)), True):
+            return False
+        if out or not quiet:
+            text = tr(f'Backup di "{site.name}" salvato in:\n{os.path.normpath(path)}',
+                      f'Backup of "{site.name}" saved to:\n{os.path.normpath(path)}')
             if out:
                 text += '\n\n' + tr('Collegamenti non salvati: ', 'Links not saved: ') + ', '.join(out[:5])
             if ask(self.front(), text, tr('Apri la cartella', 'Open the folder'), tr('Chiudi', 'Close')):
                 os.startfile(os.path.dirname(os.path.normpath(path)))
+        return True
 
     def delete(self, site: Site) -> None:
-        text = tr(f'Eliminare il sito "{site.name}"? ', f'Delete the site "{site.name}"? ') + (
-            tr('Le cartelle www e data vanno nel Cestino.', 'The www and data folders go to the Recycle Bin.')
-            if site.data else tr('La cartella va nel Cestino.', 'The folder goes to the Recycle Bin.'))
-        if site.databases:
-            answer, with_db = ask(self.front(), text, tr('Elimina', 'Delete'), '',
-                                  tr('Elimina anche il database (non si può recuperare)',
-                                     'Also delete the database (cannot be undone)'))
-        else:
-            answer, with_db = ask(self.front(), text, tr('Elimina', 'Delete')), False
-        if answer:
+        box = DeleteSite(self.front(), site)
+        answer, with_db = box.answer(), bool(site.databases) and box.with_db.isChecked()
+        # Senza un backup riuscito non si elimina nulla.
+        if answer == 'delete' or answer == 'backup' and self.backup_site(site, True):
             self.attempt(tr(f'Elimino {site.name}', f'Deleting {site.name}'),
                          lambda report: self.ops.delete(site, with_db))
             self.refresh()
