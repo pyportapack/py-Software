@@ -1,4 +1,4 @@
-# py-LAMP 1.0b3
+# py-LAMP 1.0b4
 
 > **Beta version.** Try it, but keep a copy of important sites and databases.
 
@@ -52,6 +52,7 @@ says so and changes nothing.
 3. **Open** shows the site in the browser. The `⋯` button has the folder, the
    terminal, the database details, backup and deletion; sites with a
    `composer.json` also get `composer install` and `composer update`.
+   If the `vendor` folder of a site is missing, **Install** replaces **Open**.
 
 Closing the window hides it and the servers keep running: the icon near the
 clock stops them and exits. Use **Exit** before removing the USB stick.
@@ -133,7 +134,7 @@ py-NodeJS.
 An update only replaces the package files in `Bin\LAMP`: downloaded versions,
 sites and databases stay.
 
-## Limits of 1.0b3
+## Limits of 1.0b4
 
 - It is for working on your own PC, not for publishing sites: no HTTPS and no
   network access.

@@ -163,8 +163,14 @@ class Window(QMainWindow):
                 combo.installEventFilter(self)          # la rotella scorre l'elenco, non cambia versione
                 combo.activated.connect(lambda _=0, c=combo, s=site, k=col: self.change(s, k, c.currentData()))
                 t.setCellWidget(r, col, combo)
-            b = QPushButton(tr('Apri', 'Open'))
-            b.clicked.connect(lambda _=0, s=site: self.open_site(s))
+            if recipes.lacks_vendor(self.ops, site):
+                b = QPushButton(tr('Installa', 'Install'))
+                b.setToolTip(tr('Manca la cartella vendor: esegue composer install',
+                                'The vendor folder is missing: runs composer install'))
+                b.clicked.connect(lambda _=0, s=site: self.composer(s, 'install'))
+            else:
+                b = QPushButton(tr('Apri', 'Open'))
+                b.clicked.connect(lambda _=0, s=site: self.open_site(s))
             t.setCellWidget(r, 4, b)
             b = QToolButton()
             b.setText('⋯')
@@ -405,7 +411,9 @@ class Window(QMainWindow):
             a.setEnabled(False)
             a.setText(a.text() + tr(' (serve py-Git)', ' (needs py-Git)'))
         if recipes.has_composer(self.ops, site):
-            m.addAction('composer install', lambda: self.composer(site, 'install'))
+            m.addAction('composer install' + (tr(' (manca vendor)', ' (vendor is missing)')
+                                              if recipes.lacks_vendor(self.ops, site) else ''),
+                        lambda: self.composer(site, 'install'))
             m.addAction('composer update...', lambda: self.composer(site, 'update'))
         if site.databases:
             m.addAction(tr('Dati del database...', 'Database details...'),
@@ -471,6 +479,7 @@ class Window(QMainWindow):
                 f'composer {command} succeeded for "{site.name}".'), QMessageBox.StandardButton.Ok, self.front())
             box.setDetailedText('\n'.join(out))
             box.exec()
+        self.refresh()
 
     def new_site(self) -> None:
         self._create(NewSite(self), tr('Creo il sito', 'Creating the site'))

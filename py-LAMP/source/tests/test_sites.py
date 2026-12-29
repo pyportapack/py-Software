@@ -5,7 +5,7 @@ import os
 import subprocess
 import unittest
 
-from py_lamp.core import appconfig, archives, files
+from py_lamp.core import appconfig, archives, files, recipes
 from py_lamp.core.services import ServiceError, Servers
 from py_lamp.core.settings import DB_PASSWORD, Settings, Site, SiteList, valid_password
 from py_lamp.core.sites import REPLACE, Missing, Request, Sites, clean_dump, url_pairs
@@ -234,6 +234,26 @@ class Names(Base):
         db, user = self.free(name, [name], ['a' * 32])
         self.assertEqual((db, user), ('a' * 62 + '-2', 'a' * 30 + '-2'))
         self.assertEqual(self.free('b' * 32, ['b' * 32]), ('b' * 30 + '-2',) * 2)
+
+
+class Vendor(Base):
+    def test_lacks_vendor(self):
+        sites = Sites(Servers(self.layout, Settings(), SiteList(self.layout.sites_ini)))
+        site, folder = Site('uno'), sites.folder('uno')
+        lacks = lambda: recipes.lacks_vendor(sites, site)
+        self.assertFalse(lacks())
+        touch(os.path.join(folder, 'composer.json'), text='{"require": {"php": ">=8.3", "ext-curl": "*"}}')
+        self.assertFalse(lacks())
+        touch(os.path.join(folder, 'composer.json'), text='{"require": {"php": ">=8.3", "a/b": "*"}}')
+        self.assertTrue(lacks())
+        self.assertFalse(recipes.lacks_vendor(sites, Site('uno', kind='Moodle')))
+        touch(os.path.join(folder, 'vendor', 'autoload.php'))
+        self.assertFalse(lacks())
+        touch(os.path.join(folder, 'composer.json'), text='{"require": {"a/b": "*"}, "config": {"vendor-dir": "lib/v"}}')
+        self.assertTrue(lacks())
+        for broken in ('{rotto', '[]', '{"require": 3, "config": []}'):
+            touch(os.path.join(folder, 'composer.json'), text=broken)
+            self.assertFalse(lacks())
 
 
 class Password(Base):

@@ -1,4 +1,4 @@
-# py-LAMP 1.0b3
+# py-LAMP 1.0b4
 
 <p align="center"><b>Programmi portatili per Windows 10/11 a 64 bit</b><br>
 <i>Portable programs for 64-bit Windows 10/11</i></p>
@@ -85,6 +85,7 @@ successivo: in quel caso py-LAMP lo dice e non cambia nulla.
 3. **Apri** mostra il sito nel browser. Il pulsante `⋯` ha la cartella, il
    terminale, i dati del database, il backup e l'eliminazione; nei siti con un
    `composer.json` anche `composer install` e `composer update`.
+   Se a un sito manca la cartella `vendor`, al posto di **Apri** c'è **Installa**.
 
 Con la X la finestra si nasconde e i server restano accesi: l'icona vicino
 all'orologio li ferma ed esce. Prima di togliere la chiavetta usa **Esci**.
@@ -167,7 +168,7 @@ suite c'è py-NodeJS.
 Un aggiornamento sostituisce solo i file del pacchetto in `Bin\LAMP`: le versioni
 scaricate, i siti e i database restano.
 
-## Limiti della 1.0b3
+## Limiti della 1.0b4
 
 - Serve a lavorare sul proprio PC, non a pubblicare siti: niente HTTPS e niente
   accesso dalla rete.

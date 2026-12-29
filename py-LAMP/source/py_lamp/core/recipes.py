@@ -370,6 +370,22 @@ def has_composer(sites: Sites, site: Site) -> bool:
     return os.path.isfile(os.path.join(sites.folder(site.name), 'composer.json'))
 
 
+def lacks_vendor(sites: Sites, site: Site) -> bool:
+    """Il sito chiede dei pacchetti ma l'autoloader di Composer non c'e'. PHP e
+    le estensioni non contano. Moodle i pacchetti li ha gia' in public/lib."""
+    if site.kind == 'Moodle':
+        return False
+    folder = sites.folder(site.name)
+    try:
+        with open(os.path.join(folder, 'composer.json'), encoding='utf-8-sig') as f:
+            data = json.load(f)
+        vendor = (data.get('config') or {}).get('vendor-dir') or 'vendor'
+        return any('/' in name for name in data.get('require') or {}) and not os.path.isfile(
+            os.path.join(folder, vendor, 'autoload.php'))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
 def composer_run(sites: Sites, site: Site, command: str, report: Report = quiet) -> list[str]:
     """composer install o update nella cartella del sito. Due volte: la prima
     solo i pacchetti, da far controllare in parallelo all'antivirus come in
