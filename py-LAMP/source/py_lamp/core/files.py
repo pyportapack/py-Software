@@ -93,15 +93,26 @@ def copy_tree(source: str, dest: str, tick: Tick = nothing, skip=lambda rel: Fal
 
 
 def _relink(source: str, dest: str, rel: str) -> bool:
+    inside = link_target(source, rel)
+    return bool(inside) and make_link(dest, rel, inside)
+
+
+def link_target(folder: str, rel: str) -> str:
+    """Dove porta un collegamento, se resta dentro la cartella; altrimenti ''."""
+    try:
+        inside = os.path.relpath(os.path.realpath(os.path.join(folder, rel)), os.path.realpath(folder))
+    except (OSError, ValueError):
+        return ''
+    return '' if inside.startswith('..') or os.path.isabs(inside) else inside
+
+
+def make_link(dest: str, rel: str, inside: str) -> bool:
     import _winapi
     try:
-        to = os.path.realpath(os.path.join(source, rel))
-        inside = os.path.relpath(to, os.path.realpath(source))
-        if inside.startswith('..') or os.path.isabs(inside):
-            return False
         new = os.path.join(dest, inside)
         if not os.path.isdir(new):
             return False
+        os.makedirs(os.path.dirname(os.path.join(dest, rel)), exist_ok=True)
         _winapi.CreateJunction(os.path.abspath(new), os.path.abspath(os.path.join(dest, rel)))
         return True
     except (OSError, ValueError):       # per esempio una chiavetta exFAT

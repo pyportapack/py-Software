@@ -10,6 +10,9 @@ from dataclasses import dataclass, field
 
 DEFAULT_PHP = '8.4'
 DEFAULT_ENGINE = 'mariadb-11.8'
+# Utente e password proteggono un sito dagli altri siti, non dalla rete: i server
+# rispondono solo a questo PC. Dalle opzioni se ne puo' scegliere un'altra.
+DB_PASSWORD = 'py-LAMP-RUL3Z!'
 NAME_RE = re.compile(r'[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?')
 
 
@@ -44,11 +47,13 @@ class Settings:
     redis_port: int = 6379
     language: str = ''              # vuota: quella di Windows
     start_servers: bool = False     # avvia i server all'apertura del pannello
+    db_password: str = field(default='', repr=False)     # vuota: DB_PASSWORD
     engine_ports: dict[str, int] = field(default_factory=dict)      # porte degli altri motori
 
     _KEYS = {'HttpPort': 'http_port', 'DbPort': 'db_port', 'Php': 'php', 'Engine': 'engine',
              'Mailpit': 'mail', 'Redis': 'redis', 'MailPort': 'mail_port', 'MailWebPort': 'mail_web_port',
-             'RedisPort': 'redis_port', 'Language': 'language', 'StartServers': 'start_servers'}
+             'RedisPort': 'redis_port', 'Language': 'language', 'StartServers': 'start_servers',
+             'DbPassword': 'db_password'}
 
     @classmethod
     def load(cls, path: str) -> 'Settings':
@@ -65,6 +70,8 @@ class Settings:
                 elif isinstance(old, int):
                     if raw.isdigit() and 0 < int(raw) < 65536:
                         setattr(s, name, int(raw))
+                elif name == 'db_password':
+                    s.db_password = raw if valid_password(raw) else ''
                 elif raw or name == 'language':
                     setattr(s, name, raw)
         if p.has_section('EnginePorts'):
@@ -72,6 +79,10 @@ class Settings:
                 if raw.isdigit() and 0 < int(raw) < 65536:
                     s.engine_ports[engine] = int(raw)
         return s
+
+    def site_password(self) -> str:
+        """La password del database dei siti nuovi e importati."""
+        return self.db_password or DB_PASSWORD
 
     def port_of(self, engine: str) -> int:
         """La porta di un motore: quella scelta per il predefinito, le successive
@@ -117,6 +128,12 @@ class Site:
         return f'http://{self.name}.localhost' + ('' if port == 80 else f':{port}')
 
 
+def valid_password(text: str) -> bool:
+    """Finisce nei file dei siti (PHP, .env): niente spazi, virgolette e barre
+    rovesciate, che ogni formato scrive a modo suo."""
+    return bool(re.fullmatch(r'''[!-~]{1,64}''', text)) and not re.search(r'''["'\\`]''', text)
+
+
 def valid_name(name: str) -> bool:
     """Il nome diventa un indirizzo (nome.localhost) e una cartella."""
     return bool(NAME_RE.fullmatch(name)) and name != 'localhost'
@@ -128,13 +145,13 @@ def clean_name(text: str) -> str:
     return name if valid_name(name) else 'sito'
 
 
-def free_name(wanted: str, taken) -> str:
+def free_name(wanted: str, taken, limit: int = 63) -> str:
     """wanted, oppure wanted-2, wanted-3... se e' gia' preso."""
     taken = {t.lower() for t in taken}
-    name, n = wanted, 2
-    while name in taken:
+    name, n = wanted[:limit].rstrip('-'), 2
+    while name.lower() in taken:
         tail = f'-{n}'
-        name, n = wanted[:63 - len(tail)].rstrip('-') + tail, n + 1
+        name, n = wanted[:limit - len(tail)].rstrip('-') + tail, n + 1
     return name
 
 

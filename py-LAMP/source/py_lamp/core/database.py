@@ -24,8 +24,9 @@ def text(value: str) -> str:
     return "'" + value.replace('\\', '\\\\').replace("'", "''") + "'"
 
 
-def new_password() -> str:
-    return secrets.token_urlsafe(18)
+def new_tag() -> str:
+    """Parte variabile dei nomi dei file provvisori."""
+    return secrets.token_hex(4)
 
 
 class Client:
@@ -83,6 +84,12 @@ class Client:
     def drop_user(self, user: str) -> None:
         for host in ('localhost', '127.0.0.1'):
             self.sql(f'DROP USER IF EXISTS {text(user)}@{text(host)}')
+
+    def close_test(self) -> None:
+        """MariaDB nasce con un database "test" aperto a tutti gli utenti: si
+        toglie quel permesso, cosi' ogni sito vede solo il suo."""
+        if self.maria:
+            self.sql("DELETE FROM mysql.db WHERE User IN ('', 'PUBLIC') AND Db LIKE 'test%'; FLUSH PRIVILEGES")
 
     def counts(self, db: str) -> dict[str, int]:
         """Righe di ogni tabella, per confrontare una copia con l'originale."""

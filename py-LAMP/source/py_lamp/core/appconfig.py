@@ -203,7 +203,9 @@ def set_moodledata(folder: str, name: str) -> str:
     path = os.path.join(folder, 'config.php')
     text = _read(path)
     m = _moodle('dataroot').search(_blank(text))
-    if not m:
+    if not m:               # gia' di py-LAMP, forse con un altro nome
+        _write(path, re.sub(r"""(\$CFG->dataroot\s*=\s*dirname\([^;]*\)\s*\.\s*)'/data/[^']*'""",
+                            lambda x: x[1] + php_quote('/data/' + name), text))
         return ''
     mark = '@py-LAMP@'
     _write(path, _php_edit(text, {'x': _moodle('dataroot')}, {'x': mark}).replace(

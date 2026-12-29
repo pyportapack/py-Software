@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 import webbrowser
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QApplication, QCheckBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
 from .. import NAME, VERSION
@@ -406,6 +407,7 @@ class Window(QMainWindow):
             m.addAction(tr('Dati del database...', 'Database details...'),
                         lambda: Details(self.front(), self.ops.details(site)).exec())
         m.addSeparator()
+        m.addAction(tr('Salva il sito...', 'Save the site...'), lambda: self.save_site(site))
         m.addAction(tr('Elimina...', 'Delete...'), lambda: self.delete(site))
         return m
 
@@ -482,9 +484,30 @@ class Window(QMainWindow):
         if out:
             Results(self, out).exec()
 
+    def save_site(self, site: Site) -> None:
+        folder = os.path.join(self.layout_.root, 'Documents', 'LAMP')
+        os.makedirs(folder, exist_ok=True)
+        path = QFileDialog.getSaveFileName(
+            self.front(), tr('Salva il sito', 'Save the site'),
+            os.path.join(folder, f'{site.name}_{time.strftime("%Y%m%d-%H%M")}.zip'), 'Zip (*.zip)')[0]
+        if not path:
+            return
+        out = []
+        if self.attempt(tr(f'Salvo {site.name}', f'Saving {site.name}'),
+                        lambda report: out.extend(self.ops.save_site(site, os.path.normpath(path), report)), True):
+            text = tr(f'Sito "{site.name}" salvato in:\n{os.path.normpath(path)}\n\n'
+                      'Per ripristinarlo: Nuovo sito, da un archivio.',
+                      f'Site "{site.name}" saved to:\n{os.path.normpath(path)}\n\n'
+                      'To restore it: New site, from an archive.')
+            if out:
+                text += '\n\n' + tr('Collegamenti non salvati: ', 'Links not saved: ') + ', '.join(out[:5])
+            if ask(self.front(), text, tr('Apri la cartella', 'Open the folder'), tr('Chiudi', 'Close')):
+                os.startfile(os.path.dirname(os.path.normpath(path)))
+
     def delete(self, site: Site) -> None:
-        text = tr(f'Eliminare il sito "{site.name}"? La cartella va nel Cestino.',
-                  f'Delete the site "{site.name}"? The folder goes to the Recycle Bin.')
+        text = tr(f'Eliminare il sito "{site.name}"? ', f'Delete the site "{site.name}"? ') + (
+            tr('Le cartelle www e data vanno nel Cestino.', 'The www and data folders go to the Recycle Bin.')
+            if site.data else tr('La cartella va nel Cestino.', 'The folder goes to the Recycle Bin.'))
         if site.databases:
             answer, with_db = ask(self.front(), text, tr('Elimina', 'Delete'), '',
                                   tr('Elimina anche il database (non si può recuperare)',
@@ -510,6 +533,7 @@ class Window(QMainWindow):
         if not d.exec():
             return
         s.start_servers, s.language = d.auto.isChecked(), d.lang.currentData()
+        s.db_password = d.password.text() if d.own.isChecked() else ''
         s.save(self.layout_.settings)
         ports = (d.http.value(), d.db.value())
         if ports != (s.http_port, s.db_port):

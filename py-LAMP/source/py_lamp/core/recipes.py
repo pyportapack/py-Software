@@ -18,7 +18,7 @@ import subprocess
 from dataclasses import dataclass, field
 
 from . import appconfig, archives, config, files
-from .database import new_password
+from .database import new_tag
 from .downloads import DownloadError, fetch, get_text
 from .layout import Layout
 from .services import ServiceError
@@ -188,7 +188,7 @@ def install(sites: Sites, recipe: Recipe, name: str, php: str = '', engine: str 
     layout.create()
     result = Result(name)
     site = Site(name, php=php, engine=engine if recipe.database else '')
-    archive = os.path.join(layout.tmp, 'ricetta-' + new_password()[:8])
+    archive = os.path.join(layout.tmp, 'ricetta-' + new_tag())
     try:
         with sites._undo(site) as made:
             folder = made['folder'] = sites.folder(name)

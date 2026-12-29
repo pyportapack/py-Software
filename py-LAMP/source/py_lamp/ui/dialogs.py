@@ -17,7 +17,7 @@ from ..core import archives, downloads, recipes
 from ..core.files import Cancelled
 from ..core.layout import is_downloaded
 from ..core.services import ServiceError
-from ..core.settings import clean_name, valid_name
+from ..core.settings import clean_name, valid_name, valid_password
 from ..core.sites import Request, Result
 from ..core.versions import engine_label, engines, php_versions
 from ..importers.database import SourceDatabase, SourceError
@@ -170,7 +170,13 @@ class NewSite(QDialog):
     def check(self) -> None:
         name, kind = self.name.text(), self.kind.currentData()
         if kind == FROM_FILES and self.sender() is self.path and self.path.text():
-            self._suggest(re.sub(r'(?i)(\.tar)?\.(zip|7z|tgz|tar|gz|bz2|xz)$', '', os.path.basename(self.path.text())))
+            saved = archives.saved(self.path.text())
+            self.form.setRowVisible(self.sql_row, not saved)
+            self._suggest(saved.get('Name') or re.sub(r'(?i)(\.tar)?\.(zip|7z|tgz|tar|gz|bz2|xz)$', '',
+                                                      os.path.basename(self.path.text())))
+            for combo, key in ((self.php, 'Php'), (self.engine, 'Engine')):
+                if saved.get(key) and combo.findData(saved[key]) >= 0:
+                    combo.setCurrentIndex(combo.findData(saved[key]))
             name = self.name.text()
         error = ''
         if not valid_name(name):
@@ -184,7 +190,7 @@ class NewSite(QDialog):
         elif kind == FROM_FILES and not os.path.exists(self.path.text()):
             error = tr('Scegli l\'archivio o la cartella: si copia, l\'originale non si tocca.',
                        'Choose the archive or the folder: it is copied, the original is left alone.')
-        elif kind == FROM_FILES and self.sql.text() and not os.path.isfile(self.sql.text()):
+        elif kind == FROM_FILES and self.form.isRowVisible(self.sql_row) and self.sql.text() and not os.path.isfile(self.sql.text()):
             error = tr('Il file .sql non esiste.', 'The .sql file does not exist.')
         self.address.setText(f'http://{name}.localhost' if valid_name(name) else '')
         self.note.setText(error)
@@ -516,14 +522,26 @@ class Options(QDialog):
         for text, data in ((tr('Come Windows', 'Same as Windows'), ''), ('Italiano', 'it'), ('English', 'en')):
             self.lang.addItem(text, data)
         self.lang.setCurrentIndex(max(0, self.lang.findData(s.language)))
+        self.own = QCheckBox(tr('Un\'altra password predefinita per i database', 'Use another default database password'))
+        self.own.setChecked(bool(s.db_password))
+        self.password = QLineEdit(s.db_password)
+        self.password.setMaxLength(64)
+        self.password.setEnabled(self.own.isChecked())
+        self.own.toggled.connect(self.password.setEnabled)
         form = QFormLayout()
         form.addRow(tr('Porta dei siti', 'Web port'), self.http)
         form.addRow(tr(f'Porta di {engine_label(s.engine)}', f'{engine_label(s.engine)} port'), self.db)
+        form.addRow(self.own)
+        form.addRow('Password', self.password)
         form.addRow(self.auto)
         form.addRow(tr('Lingua', 'Language'), self.lang)
         note = QLabel(tr('Cambiando porta si aggiornano anche gli indirizzi nei siti. '
+                         'La password predefinita vale per i siti creati o importati da ora in poi: '
+                         'niente spazi, virgolette e barre rovesciate. '
                          'La lingua cambia alla prossima apertura.',
                          'Changing a port also updates the addresses in the sites. '
+                         'The default password applies to the sites created or imported from now on: '
+                         'no spaces, quotes or backslashes. '
                          'The language changes the next time you open py-LAMP.'))
         note.setWordWrap(True)
         box, self.ok = buttons(self, tr('Salva', 'Save'))
@@ -532,7 +550,13 @@ class Options(QDialog):
         lay.addWidget(note)
         lay.addWidget(box)
         for w in (self.http, self.db):
-            w.valueChanged.connect(lambda: self.ok.setEnabled(self.http.value() != self.db.value()))
+            w.valueChanged.connect(self.check)
+        self.own.toggled.connect(self.check)
+        self.password.textChanged.connect(self.check)
+
+    def check(self) -> None:
+        self.ok.setEnabled(self.http.value() != self.db.value()
+                           and (not self.own.isChecked() or valid_password(self.password.text())))
 
 
 class Details(QDialog):

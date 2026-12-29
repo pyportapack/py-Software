@@ -5,7 +5,9 @@ contenuto. Per i 7z serve 7-Zip, cercato come fa il menu py-PortaPack: py-7Zip
 della suite, 7zr.exe in Lib\7zip (scaricabile), 7-Zip installato nel PC."""
 from __future__ import annotations
 
+import configparser
 import fnmatch
+import io
 import os
 import shutil
 import subprocess
@@ -15,12 +17,13 @@ import uuid
 import winreg
 import zipfile
 
-from .files import Tick, long, nothing, remove_tree, walk
+from .files import Tick, link_target, long, make_link, nothing, remove_tree, walk
 from .winapi import NO_WINDOW
 from ..i18n import tr
 
 SEVEN_URL = 'https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe'
 SEVEN_SHA256 = 'e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc'
+SAVED = 'py-LAMP-sito.ini'         # riconosce lo zip di un sito salvato
 FILTER = '*.zip *.tgz *.tar.gz *.tar.bz2 *.tar.xz *.tar *.7z'
 
 
@@ -181,3 +184,81 @@ def _seven(layout, archive, dest, tick, folder, strip) -> list[str]:
         return links
     finally:
         remove_tree(work)
+
+
+# --- siti salvati --------------------------------------------------------------
+def save(path: str, trees: list[tuple[str, str]], extra: list[tuple[str, str]], info: dict[str, str],
+         tick: Tick = nothing) -> list[str]:
+    """Zip con le cartelle (nome, percorso), i file (nome, percorso) e i dati del
+    sito in SAVED. Restituisce i collegamenti che portano fuori, non salvati."""
+    todo, links, skipped = [(name, p, os.path.getsize(p)) for name, p in extra], [], []
+    for name, folder in trees:
+        for rel, e in walk(folder):
+            inner = name + '/' + rel.replace('\\', '/')
+            if e.is_symlink() or e.is_junction():
+                inside = link_target(folder, rel)
+                if inside:
+                    links.append((name, rel, inside))
+                else:
+                    skipped.append(rel)
+            elif e.is_dir():
+                todo.append((inner + '/', e.path, 0))
+            else:
+                todo.append((inner, e.path, e.stat().st_size))
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.optionxform = str
+    ini['Site'] = {'Format': '1', **info}
+    ini['Links'] = {str(i): '|'.join(x) for i, x in enumerate(links)}
+    text = io.StringIO()
+    ini.write(text, space_around_delimiters=False)
+    total, done = sum(x[2] for x in todo), 0
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
+        z.writestr(SAVED, text.getvalue())
+        for inner, source, length in todo:
+            tick(done, total)
+            z.write(source, inner)
+            done += length
+    return skipped
+
+
+def _info(path: str) -> configparser.ConfigParser | None:
+    if not os.path.isfile(path) or not zipfile.is_zipfile(path):
+        return None
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.optionxform = str
+    try:
+        with zipfile.ZipFile(path) as z:
+            ini.read_string(z.read(SAVED).decode('utf-8'))
+    except (KeyError, OSError, ValueError, RuntimeError, configparser.Error, zipfile.BadZipFile):
+        return None
+    return ini if ini.has_section('Site') else None
+
+
+def saved(path: str) -> dict[str, str]:
+    """I dati di un sito salvato da py-LAMP; vuoto se e' un altro archivio."""
+    ini = _info(path)
+    keys = ('Name', 'Kind', 'Public', 'Php', 'Engine', 'Databases', 'Url', 'Folder')
+    return {k: ini['Site'].get(k, '') for k in keys} if ini else {}
+
+
+def restore(layout, archive: str, name: str, dest: str, tick: Tick = nothing) -> list[str] | None:
+    """Estrae una cartella di un sito salvato, cartelle vuote e collegamenti
+    interni compresi; None se nello zip non c'e'."""
+    with zipfile.ZipFile(archive) as z:
+        inside = [n for n in z.namelist() if n.startswith(name + '/')]
+    if not inside:
+        return None
+    os.makedirs(dest, exist_ok=True)
+    if any(not n.endswith('/') for n in inside):
+        extract(layout, archive, dest, tick, name, '0')
+    folders = [n for n in inside if n.endswith('/')]
+    for rel in plan(folders, name, '0').values() if folders else ():
+        os.makedirs(long(os.path.join(dest, rel)), exist_ok=True)
+    ini, lost = _info(archive), []
+    for value in ini['Links'].values() if ini and ini.has_section('Links') else ():
+        tree, rel, to = (value.split('|') + ['', ''])[:3]
+        if tree == name:
+            plan([rel, to], strip='0')          # solo percorsi dentro la cartella
+            if not make_link(dest, rel, to):
+                lost.append(rel)
+    return lost
