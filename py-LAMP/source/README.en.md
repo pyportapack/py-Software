@@ -50,7 +50,8 @@ says so and changes nothing.
 1. Start `py-LAMP.exe` and press **Start the servers**.
 2. **New site** or **Import**.
 3. **Open** shows the site in the browser. The `⋯` button has the folder, the
-   terminal, the database details, backup and deletion.
+   terminal, the database details, backup and deletion; sites with a
+   `composer.json` also get `composer install` and `composer update`.
 
 Closing the window hides it and the servers keep running: the icon near the
 clock stops them and exits. Use **Exit** before removing the USB stick.

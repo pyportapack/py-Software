@@ -83,7 +83,8 @@ successivo: in quel caso py-LAMP lo dice e non cambia nulla.
 1. Avvia `py-LAMP.exe` e premi **Avvia i server**.
 2. **Nuovo sito** oppure **Importa**.
 3. **Apri** mostra il sito nel browser. Il pulsante `⋯` ha la cartella, il
-   terminale, i dati del database, il backup e l'eliminazione.
+   terminale, i dati del database, il backup e l'eliminazione; nei siti con un
+   `composer.json` anche `composer install` e `composer update`.
 
 Con la X la finestra si nasconde e i server restano accesi: l'icona vicino
 all'orologio li ferma ed esce. Prima di togliere la chiavetta usa **Esci**.

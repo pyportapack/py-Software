@@ -339,8 +339,9 @@ def composer(layout: Layout, report: Report = quiet) -> str:
     return path
 
 
-def run(sites: Sites, site: Site, args: list[str], cwd: str, report: Report | None = None) -> None:
-    """php con gli argomenti dati e l'ambiente del sito; ServiceError se fallisce."""
+def run(sites: Sites, site: Site, args: list[str], cwd: str, report: Report | None = None) -> list[str]:
+    """php con gli argomenti dati e l'ambiente del sito; ServiceError se fallisce.
+    Restituisce le ultime righe scritte."""
     env = sites.servers.environment(site.php, site.engine)
     env['COMPOSER_HOME'] = os.path.join(sites.layout.user, 'composer')
     env['COMPOSER_CACHE_DIR'] = os.path.join(sites.layout.user, 'composer', 'cache')
@@ -362,6 +363,25 @@ def run(sites: Sites, site: Site, args: list[str], cwd: str, report: Report | No
         p.stdout.close()
     if p.wait():
         raise ServiceError('\n'.join(tail) or f'php: {p.returncode}')
+    return tail
+
+
+def has_composer(sites: Sites, site: Site) -> bool:
+    return os.path.isfile(os.path.join(sites.folder(site.name), 'composer.json'))
+
+
+def composer_run(sites: Sites, site: Site, command: str, report: Report = quiet) -> list[str]:
+    """composer install o update nella cartella del sito. Due volte: la prima
+    solo i pacchetti, da far controllare in parallelo all'antivirus come in
+    _composer; la seconda completa, con autoloader e script del sito."""
+    phar, folder = composer(sites.layout, report), sites.folder(site.name)
+    if site.databases:                  # gli script possono usare il database
+        report(tr('Avvio del database', 'Starting the database'), 0, 0)
+        sites.servers.start_db(site.engine)
+    args = [phar, command, '--prefer-dist', '--no-progress', '--no-interaction', '--no-ansi']
+    run(sites, site, args + ['--no-autoloader', '--no-scripts'], folder, report)
+    files.warm(folder, lambda d, t: report(tr('Controllo dei file', 'Checking files'), d, t))
+    return run(sites, site, args, folder, report)
 
 
 def _composer(sites: Sites, recipe: Recipe, site: Site, report: Report) -> None:

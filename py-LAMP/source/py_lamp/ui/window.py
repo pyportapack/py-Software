@@ -404,6 +404,9 @@ class Window(QMainWindow):
         if not self.layout_.git_bash():
             a.setEnabled(False)
             a.setText(a.text() + tr(' (serve py-Git)', ' (needs py-Git)'))
+        if recipes.has_composer(self.ops, site):
+            m.addAction('composer install', lambda: self.composer(site, 'install'))
+            m.addAction('composer update...', lambda: self.composer(site, 'update'))
         if site.databases:
             m.addAction(tr('Dati del database...', 'Database details...'),
                         lambda: Details(self.front(), self.ops.details(site)).exec())
@@ -452,6 +455,22 @@ class Window(QMainWindow):
             env['HOME'] = self.layout_.git_home()
         subprocess.Popen([self.layout_.git_bash(), '--cd=' + self.ops.folder(site.name)], env=env,
                          cwd=self.ops.folder(site.name), creationflags=NO_WINDOW)
+
+    def composer(self, site: Site, command: str) -> None:
+        if command == 'update' and not ask(self.front(), tr(
+                f'Aggiornare i pacchetti di "{site.name}"?\n\nCambiano la cartella vendor e il file composer.lock. '
+                'Per poter tornare indietro fai prima un backup del sito.',
+                f'Update the packages of "{site.name}"?\n\nThe vendor folder and the composer.lock file change. '
+                'To be able to go back, back up the site first.'), tr('Aggiorna', 'Update')):
+            return
+        out = []
+        if self.attempt(f'composer {command}: {site.name}',
+                        lambda report: out.extend(recipes.composer_run(self.ops, site, command, report)), True):
+            box = QMessageBox(QMessageBox.Icon.Information, 'py-LAMP', tr(
+                f'composer {command} riuscito per "{site.name}".',
+                f'composer {command} succeeded for "{site.name}".'), QMessageBox.StandardButton.Ok, self.front())
+            box.setDetailedText('\n'.join(out))
+            box.exec()
 
     def new_site(self) -> None:
         self._create(NewSite(self), tr('Creo il sito', 'Creating the site'))
