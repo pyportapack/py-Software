@@ -1,4 +1,4 @@
-# py-LAMP 1.0b1
+# py-LAMP 1.0b2
 
 <p align="center"><b>Programmi portatili per Windows 10/11 a 64 bit</b><br>
 <i>Portable programs for 64-bit Windows 10/11</i></p>
@@ -126,8 +126,7 @@ suite c'è py-NodeJS.
 
 | Cartella di `py-PortaPack` | Contenuto |
 |---|---|
-| `Bin\LAMP` | programma e versioni incluse |
-| `Lib\LAMP` | versioni scaricate |
+| `Bin\LAMP` | programma, versioni incluse e versioni scaricate |
 | `User\LAMP` | impostazioni, log |
 | `User\LAMP\www\<sito>` | i file dei siti |
 | `User\LAMP\data\<sito>` | i dati che un programma tiene fuori dal sito, come Moodle |
@@ -136,9 +135,10 @@ suite c'è py-NodeJS.
 | `User\LAMP\cache` | PHP già compilato: si può cancellare a server fermi |
 | `User\LAMP\recipes` | le ricette aggiunte da te per i nuovi siti |
 
-Un aggiornamento sostituisce solo `Bin\LAMP`.
+Un aggiornamento sostituisce solo i file del pacchetto in `Bin\LAMP`: le versioni
+scaricate, i siti e i database restano.
 
-## Limiti della 1.0b1
+## Limiti della 1.0b2
 
 - Serve a lavorare sul proprio PC, non a pubblicare siti: niente HTTPS e niente
   accesso dalla rete.

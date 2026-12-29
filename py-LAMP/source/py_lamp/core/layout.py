@@ -7,11 +7,24 @@ import os
 import sys
 
 
-class Layout:
-    r"""root e' la cartella py-PortaPack che contiene Bin, Lib e User.
+DOWNLOADED = '.scaricata'       # nella cartella di una versione installata dal pannello
 
-    Bin\LAMP        pannello e versioni incluse (sostituita dagli aggiornamenti)
-    Lib\LAMP        versioni scaricate dal pannello
+
+def mark_downloaded(folder: str) -> None:
+    open(os.path.join(folder, DOWNLOADED), 'w').close()
+
+
+def is_downloaded(folder: str) -> bool:
+    """False per le versioni incluse nel pacchetto, che non si eliminano."""
+    return os.path.isfile(os.path.join(folder, DOWNLOADED))
+
+
+class Layout:
+    r"""root e' la cartella py-PortaPack che contiene Bin e User.
+
+    Bin\LAMP        pannello, versioni incluse e versioni scaricate dal pannello
+                    (un aggiornamento aggiunge e sostituisce i suoi file, non
+                    svuota la cartella)
     User\LAMP       impostazioni, configurazioni generate, log e:
         www\<sito>          i file dei siti
         data\<sito>         dati che un programma vuole fuori dal sito (Moodle)
@@ -23,7 +36,6 @@ class Layout:
     def __init__(self, root: str):
         self.root = os.path.abspath(root)
         self.bin = os.path.join(self.root, 'Bin', 'LAMP')
-        self.lib = os.path.join(self.root, 'Lib', 'LAMP')
         self.user = os.path.join(self.root, 'User', 'LAMP')
         self.sites = os.path.join(self.user, 'www')
         self.conf = os.path.join(self.user, 'conf')
@@ -58,9 +70,36 @@ class Layout:
         return cls(os.path.dirname(os.path.dirname(folder)))
 
     def create(self) -> None:
-        for folder in (self.lib, self.user, self.sites, self.conf, self.log, self.data, self.db, self.tmp,
+        for folder in (self.user, self.sites, self.conf, self.log, self.data, self.db, self.tmp,
                        self.user_recipes):
             os.makedirs(folder, exist_ok=True)
+        self._from_lib()
+
+    def _from_lib(self) -> None:
+        """Fino alla 1.0b1 le versioni scaricate e Composer stavano in Lib\\LAMP:
+        si spostano in Bin\\LAMP. Cio' che in Bin c'e' gia' resta dov'e'."""
+        old = os.path.join(self.root, 'Lib', 'LAMP')
+        if not os.path.isdir(old):
+            return
+        moves = [('composer',)] + [(kind, name) for kind in ('php', 'mariadb', 'mysql')
+                                   if os.path.isdir(os.path.join(old, kind))
+                                   for name in os.listdir(os.path.join(old, kind)) if not name.startswith('.')]
+        for parts in moves:
+            source, target = os.path.join(old, *parts), os.path.join(self.bin, *parts)
+            if not os.path.isdir(source) or os.path.exists(target):
+                continue
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                os.rename(source, target)
+                if len(parts) == 2:
+                    mark_downloaded(target)
+            except OSError:
+                pass                    # in uso: si riprova al prossimo avvio
+        for folder in [os.path.join(old, k) for k in ('php', 'mariadb', 'mysql')] + [old]:
+            try:
+                os.rmdir(folder)        # solo se e' vuota
+            except OSError:
+                pass
 
     def git_bash(self) -> str:
         """Git Bash di py-Git, il terminale della suite; vuoto se non c'e'."""

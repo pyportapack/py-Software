@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from py_lamp.core import config
-from py_lamp.core.layout import Layout
+from py_lamp.core.layout import Layout, is_downloaded
 from py_lamp.core.settings import Settings, Site, SiteList, clean_name, free_name, valid_name
 from py_lamp.core.versions import clash, engines, php_versions
 
@@ -71,12 +71,32 @@ class Files(Base):
 class Versions(Base):
     def test_scan(self):
         touch(self.layout.bin, 'php', '8.4', 'php-cgi.exe')
-        touch(self.layout.lib, 'php', '7.4', 'php-cgi.exe')
-        os.makedirs(os.path.join(self.layout.lib, 'php', '8.1'))        # scaricata a meta'
+        touch(self.layout.bin, 'php', '7.4', 'php-cgi.exe')
+        os.makedirs(os.path.join(self.layout.bin, 'php', '8.1'))        # scaricata a meta'
         touch(self.layout.bin, 'mariadb', '11.8', 'bin', 'mariadbd.exe')
-        touch(self.layout.lib, 'mysql', '8.4', 'bin', 'mysqld.exe')
+        touch(self.layout.bin, 'mysql', '8.4', 'bin', 'mysqld.exe')
         self.assertEqual(set(php_versions(self.layout)), {'8.4', '7.4'})
         self.assertEqual(set(engines(self.layout)), {'mariadb-11.8', 'mysql-8.4'})
+
+    def test_moved_from_lib(self):
+        old = os.path.join(self.layout.root, 'Lib', 'LAMP')
+        touch(self.layout.bin, 'php', '8.4', 'php-cgi.exe')
+        for parts in (('php', '7.4', 'php-cgi.exe'), ('mysql', '8.4', 'bin', 'mysqld.exe'), ('composer', 'composer.phar')):
+            touch(old, *parts)
+        self.layout.create()
+        self.assertFalse(os.path.exists(old))
+        php, sql = php_versions(self.layout), engines(self.layout)
+        self.assertEqual([is_downloaded(php['8.4']), is_downloaded(php['7.4']), is_downloaded(sql['mysql-8.4'])],
+                         [False, True, True])
+        self.assertTrue(os.path.isfile(os.path.join(self.layout.bin, 'composer', 'composer.phar')))
+
+    def test_lib_never_overwrites_bin(self):
+        old = os.path.join(self.layout.root, 'Lib', 'LAMP')
+        touch(self.layout.bin, 'php', '8.4', 'php-cgi.exe')
+        touch(old, 'php', '8.4', 'php-cgi.exe')
+        self.layout.create()
+        self.assertTrue(os.path.isfile(os.path.join(old, 'php', '8.4', 'php-cgi.exe')))
+        self.assertFalse(is_downloaded(php_versions(self.layout)['8.4']))
 
     def test_clash(self):
         self.assertTrue(clash('5.6', 'mysql-8.4'))

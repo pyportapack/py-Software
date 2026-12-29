@@ -1,4 +1,4 @@
-py-LAMP 1.0b1 - programmi inclusi e licenze / bundled programs and licences
+py-LAMP 1.0b2 - programmi inclusi e licenze / bundled programs and licences
 ===========================================================================
 
 py-LAMP (pannello / panel)   GNU GPL v3 o successiva (LICENSE)

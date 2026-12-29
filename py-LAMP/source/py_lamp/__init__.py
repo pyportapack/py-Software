@@ -3,4 +3,4 @@
 # Licenza GNU General Public License v3 o successiva: vedi il file LICENSE.
 """py-LAMP: Apache, PHP, MariaDB e MySQL portatili per lo sviluppo di siti."""
 NAME = 'py-LAMP'
-VERSION = '1.0b1'
+VERSION = '1.0b2'
