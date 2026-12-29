@@ -56,4 +56,5 @@ rmdir /s /q "%OUT%\pannello"
 xcopy recipes "%OUT%\LAMP\recipes" /E /I /Q /Y >nul || exit /b 1
 copy /y LICENSE "%OUT%\LAMP\LICENSE" >nul
 copy /y LICENZE.txt "%OUT%\LAMP\LICENZE.txt" >nul
+for %%F in (README.md README.en.md) do copy /y %%F "%OUT%\LAMP\%%F" >nul
 echo Fatto: "%OUT%\LAMP"
