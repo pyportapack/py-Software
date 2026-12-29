@@ -16,7 +16,7 @@ import zipfile
 from dataclasses import dataclass, field
 
 from .files import Tick, long, nothing, remove_tree
-from .layout import Layout
+from .layout import Layout, mark_downloaded
 from .versions import engine_label, engines, php_versions
 from ..i18n import tr
 
@@ -194,13 +194,13 @@ def catalog(layout: Layout) -> tuple[list[Offer], list[str]]:
 
 
 def install(layout: Layout, offer: Offer, tick: Tick = nothing) -> str:
-    """Scarica e prepara una versione in Lib\\LAMP. Si lavora a parte e si
+    """Scarica e prepara una versione in Bin\\LAMP. Si lavora a parte e si
     rinomina alla fine: una versione a meta' non si vede mai."""
     layout.create()
-    folder = os.path.join(layout.lib, offer.kind, offer.series)
+    folder = os.path.join(layout.bin, offer.kind, offer.series)
     if os.path.exists(folder):
         raise DownloadError(tr(f'{offer.label} è già installato.', f'{offer.label} is already installed.'))
-    work = os.path.join(layout.lib, offer.kind, '.nuova-' + uuid.uuid4().hex[:8])
+    work = os.path.join(layout.bin, offer.kind, '.nuova-' + uuid.uuid4().hex[:8])
     archive = work + '.zip'
     os.makedirs(work)
     try:
@@ -213,6 +213,7 @@ def install(layout: Layout, offer: Offer, tick: Tick = nothing) -> str:
         for name in os.listdir(runtime):
             if not os.path.exists(os.path.join(target, name)):
                 shutil.copy2(os.path.join(runtime, name), target)
+        mark_downloaded(work)
         for attempt in range(20):           # l'antivirus puo' tenere aperti i file nuovi
             try:
                 os.rename(work, folder)

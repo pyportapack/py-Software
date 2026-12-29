@@ -12,7 +12,7 @@ import zipfile
 from unittest import mock
 
 from py_lamp.core import appconfig, archives, downloads, files, recipes
-from py_lamp.core.layout import Layout
+from py_lamp.core.layout import Layout, is_downloaded
 from py_lamp.core.settings import Site
 
 
@@ -55,6 +55,8 @@ class Downloads(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(folder, 'bin', 'mysqld.exe')))
         self.assertTrue(os.path.isfile(os.path.join(folder, 'bin', 'vcruntime140.dll')))
         self.assertEqual(os.listdir(os.path.dirname(folder)), [o.series])
+        self.assertEqual(folder, os.path.join(self.layout.bin, o.kind, o.series))
+        self.assertTrue(is_downloaded(folder))
         with self.assertRaises(downloads.DownloadError):
             self.install(o, ['mysql-x/bin/mysqld.exe'])
 

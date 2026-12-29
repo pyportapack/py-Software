@@ -1,4 +1,4 @@
-# py-LAMP 1.0b1
+# py-LAMP 1.0b2
 
 > **Beta version.** Try it, but keep a copy of important sites and databases.
 
@@ -93,8 +93,7 @@ py-NodeJS.
 
 | Folder in `py-PortaPack` | Contents |
 |---|---|
-| `Bin\LAMP` | program and included versions |
-| `Lib\LAMP` | downloaded versions |
+| `Bin\LAMP` | program, included and downloaded versions |
 | `User\LAMP` | settings, logs |
 | `User\LAMP\www\<site>` | site files |
 | `User\LAMP\data\<site>` | data a program keeps outside the site, like Moodle |
@@ -103,9 +102,10 @@ py-NodeJS.
 | `User\LAMP\cache` | compiled PHP: can be deleted while the servers are stopped |
 | `User\LAMP\recipes` | recipes you add for new sites |
 
-An update only replaces `Bin\LAMP`.
+An update only replaces the package files in `Bin\LAMP`: downloaded versions,
+sites and databases stay.
 
-## Limits of 1.0b1
+## Limits of 1.0b2
 
 - It is for working on your own PC, not for publishing sites: no HTTPS and no
   network access.

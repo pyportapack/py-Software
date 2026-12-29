@@ -429,7 +429,7 @@ class Window(QMainWindow):
     def terminal(self, site: Site) -> None:
         """Git Bash di py-Git con PHP, Composer, client SQL e Node del sito."""
         shims, phar = os.path.join(self.layout_.user, 'comandi'), os.path.join(
-            self.layout_.lib, 'composer', 'composer.phar')
+            self.layout_.bin, 'composer', 'composer.phar')
         if not os.path.isfile(phar):
             try:
                 self.busy(tr('Scarico Composer', 'Downloading Composer'),

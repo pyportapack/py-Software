@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from ..core import archives, downloads, recipes
 from ..core.files import Cancelled
+from ..core.layout import is_downloaded
 from ..core.services import ServiceError
 from ..core.settings import clean_name, valid_name
 from ..core.sites import Request, Result
@@ -437,7 +438,7 @@ class Versions(QDialog):
         for o in self.offers:
             r, folder = t.rowCount(), have.get(o.key, '')
             t.insertRow(r)
-            own = folder.startswith(self.panel.layout_.bin + os.sep)
+            own = bool(folder) and not is_downloaded(folder)
             default = o.key in (s.php, s.engine)
             used = [x.name for x in self.panel.sites if o.key == (x.php if o.kind == 'php' else x.engine)]
             t.setItem(r, 0, cell(o.label))

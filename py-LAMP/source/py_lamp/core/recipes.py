@@ -330,7 +330,7 @@ class Steps:
 # --- Composer ------------------------------------------------------------------
 def composer(layout: Layout, report: Report = quiet) -> str:
     """composer.phar, scaricato la prima volta."""
-    path = os.path.join(layout.lib, 'composer', 'composer.phar')
+    path = os.path.join(layout.bin, 'composer', 'composer.phar')
     if not os.path.isfile(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         fetch([COMPOSER], path + '.tmp', find_hash(get_text(COMPOSER + '.sha256sum')),

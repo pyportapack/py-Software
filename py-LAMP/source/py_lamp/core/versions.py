@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # Parte di py-LAMP (GPL v3 o successiva).
-"""Le versioni di PHP e dei database presenti, incluse (Bin) o scaricate (Lib)."""
+"""Le versioni di PHP e dei database presenti in Bin\\LAMP, incluse o scaricate."""
 from __future__ import annotations
 
 import os
@@ -18,12 +18,11 @@ def _key(series: str):
 
 def _scan(layout: Layout, kind: str, exe: str) -> dict[str, str]:
     found = {}
-    for base in (layout.lib, layout.bin):       # Bin per ultima: vince l'inclusa
-        folder = os.path.join(base, kind)
-        if os.path.isdir(folder):
-            for name in os.listdir(folder):
-                if SERIES_RE.fullmatch(name) and os.path.isfile(os.path.join(folder, name, exe)):
-                    found[name] = os.path.join(folder, name)
+    folder = os.path.join(layout.bin, kind)
+    if os.path.isdir(folder):
+        for name in os.listdir(folder):
+            if SERIES_RE.fullmatch(name) and os.path.isfile(os.path.join(folder, name, exe)):
+                found[name] = os.path.join(folder, name)
     return dict(sorted(found.items(), key=lambda x: _key(x[0])))
 
 

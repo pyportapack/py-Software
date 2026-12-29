@@ -150,9 +150,9 @@ class Operations(Base):
 
     def test_versions(self):
         touch(self.layout.bin, 'php', '8.4', 'php-cgi.exe')
-        touch(self.layout.lib, 'php', '5.6', 'php-cgi.exe')
+        touch(self.layout.bin, 'php', '5.6', 'php-cgi.exe')
         touch(self.layout.bin, 'mariadb', '11.8', 'bin', 'mariadbd.exe')
-        touch(self.layout.lib, 'mysql', '8.4', 'bin', 'mysqld.exe')
+        touch(self.layout.bin, 'mysql', '8.4', 'bin', 'mysqld.exe')
         site = Site('uno', engine='mariadb-11.8', databases=['uno'], user='uno')
         self.list.put(site)
         with self.assertRaises(Missing) as e:
