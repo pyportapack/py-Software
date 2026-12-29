@@ -1,0 +1,44 @@
+py-LAMP 1.0b1 - programmi inclusi e licenze / bundled programs and licences
+===========================================================================
+
+py-LAMP (pannello / panel)   GNU GPL v3 o successiva (LICENSE)
+                             Daniele Lolli (UncleDan) feat. Claude Code
+Apache HTTP Server 2.4       Apache License 2.0 (apache\LICENSE.txt, NOTICE.txt)
+  compilato da / built by    https://www.apachelounge.com/
+  sorgenti / source          https://httpd.apache.org/
+PHP 8.4                      PHP License 3.01 (php\8.4\license.txt)
+  sorgenti / source          https://www.php.net/downloads
+MariaDB 11.8                 GNU GPL v2 (mariadb\11.8\COPYING, THIRDPARTY)
+  sorgenti / source          https://mariadb.org/download/
+Mailpit 1.35                 MIT License (mailpit\LICENSE)
+  sorgenti / source          https://github.com/axllent/mailpit
+Redis 8.12                   GNU AGPL v3, una delle licenze a scelta / one of
+                             the available licences (redis\LICENSE.txt)
+  sorgenti / source          https://github.com/redis/redis/tree/8.12.2
+  compilato da / built by    https://github.com/redis-windows/redis-windows
+  DLL di / DLLs from MSYS2   msys2-runtime (GNU LGPL v3), OpenSSL (Apache 2.0),
+                             GCC (GNU GPL v3 con eccezione / with exception)
+                             https://packages.msys2.org/
+phpredis 6.4.0               PHP License 3.01 (php-redis\<versione>\LICENSE)
+  sorgenti / source          https://github.com/phpredis/phpredis
+Python 3.14                  PSF License 2         https://www.python.org/
+PySide6 / Qt 6               GNU LGPL v3           https://code.qt.io/
+Microsoft Visual C++ Runtime DLL ridistribuibili / redistributable DLLs
+                             (vcruntime140, vcruntime140_1, msvcp140,
+                             msvcr110, msvcp110)
+
+I programmi inclusi sono quelli ufficiali, senza modifiche; mancano solo le
+parti che non servono (simboli di debug, test, file per sviluppatori).
+The bundled programs are the official ones, unmodified; only the parts that
+are not needed (debug symbols, tests, developer files) are left out.
+
+Le altre versioni di PHP, MariaDB e MySQL e i programmi dei nuovi siti non sono
+inclusi: si scaricano dai siti ufficiali quando l'utente li chiede.
+Other PHP, MariaDB and MySQL versions and the applications for new sites are not
+included: they are downloaded from the official sites when the user asks.
+
+Il codice di replace.php e dell'importazione e' originale di py-LAMP.
+Marchi e nomi appartengono ai rispettivi proprietari. py-LAMP non e' un prodotto
+di Laragon, di Apache Friends (XAMPP) ne' dei progetti elencati qui.
+Names and trademarks belong to their owners. py-LAMP is not a product of
+Laragon, Apache Friends (XAMPP) or the projects listed here.

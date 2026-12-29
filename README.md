@@ -66,6 +66,10 @@ Una cartella `py-<Nome>\` per programma (per esempio `py-Firefox\`,
 
 Il programma **non** è mai nel repository: `Bin\` resta fuori.
 
+Fa eccezione [`py-LAMP`](py-LAMP/source/README.md), scritto da noi: i sorgenti
+del pannello sono in `py-LAMP\source\`, con un `build.bat` a parte che prepara
+`Bin\LAMP` dagli zip ufficiali dei server.
+
 ### Compilare un launcher
 
 Con py-Launch clonato accanto a questo repository (Windows 10/11 e Python
@@ -98,7 +102,8 @@ Ogni programma ha il proprio branch, creato da `main` (per esempio `firefox`,
 
 py-Launch è distribuito con licenza GNU GPL v2. Ogni programma mantiene la
 propria licenza, indicata in `[Group] License` nell'INI e in
-`ReadMe\release.txt` del pacchetto.
+`ReadMe\release.txt` del pacchetto. I sorgenti di py-LAMP sono GNU GPL v3 o
+successiva ([LICENSE](py-LAMP/source/LICENSE)).
 
 ---
 
@@ -117,6 +122,10 @@ One `py-<Name>\` folder per program (for example `py-Firefox\`,
 | `files\`, `ReadMe\` | optional: file copied on start (`x-default`) and notes added to the package |
 
 The program is **never** in the repository: `Bin\` stays out.
+
+The exception is [`py-LAMP`](py-LAMP/source/README.en.md), which we wrote: the
+panel's source is in `py-LAMP\source\`, with a separate `build.bat` that
+prepares `Bin\LAMP` from the official server zips.
 
 ### Building a launcher
 
@@ -150,4 +159,5 @@ Each program has its own branch, created from `main` (for example `firefox`,
 
 py-Launch is released under the GNU GPL v2. Each program keeps its own
 licence, stated in `[Group] License` in the INI and in the package's
-`ReadMe\release.txt`.
+`ReadMe\release.txt`. The py-LAMP source is GNU GPL v3 or later
+([LICENSE](py-LAMP/source/LICENSE)).
