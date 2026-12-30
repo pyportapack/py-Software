@@ -139,7 +139,7 @@ class Sites:
     @staticmethod
     def _free_names(client: Client, name: str) -> tuple[str, str]:
         """(database, utente) con il nome del sito, uguali tra loro; se e' gia'
-        preso nome-2, nome-3... Solo oltre i 32 caratteri, che sono il massimo
+        preso nome-1, nome-2... Solo oltre i 32 caratteri, che sono il massimo
         di MySQL per gli utenti, quello dell'utente si accorcia."""
         dbs = {r[0] for r in client.sql('SHOW DATABASES')}
         users = {r[0] for r in client.sql('SELECT user FROM mysql.user') if r}
@@ -304,6 +304,8 @@ class Sites:
             old_urls = list(req.urls)
             if req.database or req.sql:
                 old_urls += self._import_db(site, req, cfg, source_db, made, result, report)
+            elif cfg and site.kind == 'Laravel':
+                self._laravel_db(site, cfg, made, result)
             elif cfg:
                 result.warnings.append(tr(f'Database "{cfg.name}" non importato.',
                                           f'Database "{cfg.name}" not imported.'))
@@ -317,6 +319,18 @@ class Sites:
                                                       f'{req.name}: checking files'), d, t))
             self.list.put(site)
         return result
+
+    def _laravel_db(self, site, cfg, made, result) -> None:
+        """Un Laravel per MySQL o MariaDB arrivato senza il suo database ne riceve
+        uno vuoto, gia' scritto in .env: le tabelle le crea il suo codice."""
+        db, user, password = self.create_db(site, made)
+        appconfig.update(self.folder(site.name), site.kind, {'name': db, 'user': user, 'password': password},
+                         self.port(site))
+        result.warnings.append(tr(
+            f'Database "{cfg.name}" non trovato: creato "{db}", vuoto. Per le tabelle, da "Apri il terminale" '
+            'del sito: php artisan migrate',
+            f'Database "{cfg.name}" not found: "{db}" was created, empty. For the tables, from the site\'s '
+            '"Open a terminal": php artisan migrate'))
 
     def _import_db(self, site, req, cfg, source_db, made, result, report) -> list[str]:
         report(tr(f'{req.name}: database', f'{req.name}: database'), 0, 0)

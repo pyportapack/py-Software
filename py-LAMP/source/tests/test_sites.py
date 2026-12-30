@@ -9,7 +9,7 @@ from py_lamp.core import appconfig, archives, files, recipes
 from py_lamp.core.services import ServiceError, Servers
 from py_lamp.core.settings import DB_PASSWORD, Settings, Site, SiteList, valid_password
 from py_lamp.core.sites import REPLACE, Missing, Request, Sites, clean_dump, url_pairs
-from py_lamp.importers.source import open_source
+from py_lamp.importers.source import Source as SourceKind, SourceSite, open_source
 
 from .test_core import Base, touch
 
@@ -103,6 +103,19 @@ class Source(Base):
         self.assertEqual(src.sites[0].php, '8.3')
         self.assertEqual(os.path.dirname(src.data), os.path.join(root, 'data'))
 
+    def test_laravel_database(self):
+        L, db = 'Laravel', appconfig.DbConfig
+        def src(dbs, *sites):
+            return SourceKind('Laragon', '', databases=dbs, sites=[SourceSite(f, kind=k, db=d and db(name=d)) for f, k, d in sites])
+        s = src(['App', 'vecchio'], ('x/app', L, 'laravel'))
+        self.assertEqual((s.database_of(s.sites[0]), s.orphan_databases()), ('App', ['vecchio']))
+        s = src(['laravel', 'app'], ('x/app', L, 'laravel'))        # quello scritto vince
+        self.assertEqual((s.database_of(s.sites[0]), s.orphan_databases()), ('laravel', ['app']))
+        s = src(['app'], ('x/app', L, 'laravel'), ('x/altro', L, 'app'))        # e' di un altro
+        self.assertEqual([s.database_of(x) for x in s.sites], ['', 'app'])
+        s = src(['app'], ('x/app', 'WordPress', 'wp'))
+        self.assertEqual(s.database_of(s.sites[0]), '')
+
     def test_xampp(self):
         root = os.path.join(self.dir, 'xampp')
         touch(root, 'apache', 'conf', 'extra', 'httpd-vhosts.conf',
@@ -133,7 +146,7 @@ class Operations(Base):
         r = self.sites.import_site(Request(src, 'uno'))
         self.assertTrue(r.ok)
         self.assertEqual(read(self.sites.folder('uno'), 'index.php'), read(src, 'index.php'))
-        self.assertEqual(self.sites.free('uno'), 'uno-2')
+        self.assertEqual(self.sites.free('uno'), 'uno-1')
         with self.assertRaises(ServiceError):
             self.sites.import_site(Request(src, 'uno'))
         self.assertTrue(os.path.isfile(os.path.join(self.sites.folder('uno'), 'index.php')))
@@ -223,17 +236,17 @@ class Names(Base):
         self.assertEqual(self.free('mio-sito-it'), ('mio-sito-it', 'mio-sito-it'))
 
     def test_taken(self):
-        self.assertEqual(self.free('uno', ['Uno']), ('uno-2', 'uno-2'))
-        self.assertEqual(self.free('uno', ['uno'], ['uno-2']), ('uno-3', 'uno-3'))
-        self.assertEqual(self.free('root'), ('root-2', 'root-2'))
-        self.assertEqual(self.free('mysql'), ('mysql-2', 'mysql-2'))
+        self.assertEqual(self.free('uno', ['Uno']), ('uno-1', 'uno-1'))
+        self.assertEqual(self.free('uno', ['uno'], ['uno-1']), ('uno-2', 'uno-2'))
+        self.assertEqual(self.free('root'), ('root-1', 'root-1'))
+        self.assertEqual(self.free('mysql'), ('mysql-1', 'mysql-1'))
 
     def test_long(self):
         name = 'a' * 63
         self.assertEqual(self.free(name), (name, 'a' * 32))
         db, user = self.free(name, [name], ['a' * 32])
-        self.assertEqual((db, user), ('a' * 62 + '-2', 'a' * 30 + '-2'))
-        self.assertEqual(self.free('b' * 32, ['b' * 32]), ('b' * 30 + '-2',) * 2)
+        self.assertEqual((db, user), ('a' * 62 + '-1', 'a' * 30 + '-1'))
+        self.assertEqual(self.free('b' * 32, ['b' * 32]), ('b' * 30 + '-1',) * 2)
 
 
 class Vendor(Base):

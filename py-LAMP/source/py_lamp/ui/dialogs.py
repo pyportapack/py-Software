@@ -18,7 +18,7 @@ from ..core.files import Cancelled
 from ..core.layout import is_downloaded
 from ..core.services import ServiceError
 from ..core.recipes import key
-from ..core.settings import clean_name, valid_admin, valid_email, valid_name, valid_password
+from ..core.settings import clean_name, free_name, valid_admin, valid_email, valid_name, valid_password
 from ..core.sites import Request, Result
 from ..core.versions import engine_label, engines, php_versions
 from ..importers.database import SourceDatabase, SourceError
@@ -407,11 +407,9 @@ class ImportSites(QDialog):
             t.blockSignals(False)
             self.check()
             return
-        have, taken = {d.lower() for d in src.databases}, self.panel.ops.taken()
+        taken = set(self.panel.ops.taken())
         for s in src.sites:
-            name = self.panel.ops.free(s.name)
-            while name in taken:
-                name = self.panel.ops.free(name + '-2')
+            name = free_name(s.name, taken)
             taken.add(name)
             r = t.rowCount()
             t.insertRow(r)
@@ -422,9 +420,14 @@ class ImportSites(QDialog):
             t.setItem(r, 0, i)
             t.setItem(r, 1, cell(name, edit=True))
             t.setItem(r, 2, cell(s.kind or tr('da compilare', 'to be built')))
-            db = s.db.name if s.db else ''
-            t.setItem(r, 3, cell(db if not db or db.lower() in have
-                                 else tr(f'{db} (non trovato)', f'{db} (not found)')))
+            db, found = s.db.name if s.db else '', src.database_of(s)
+            if db and not found:
+                found = (tr(f'{db} (non trovato: nuovo, vuoto)', f'{db} (not found: new, empty)')
+                         if s.kind == 'Laravel' else tr(f'{db} (non trovato)', f'{db} (not found)'))
+            i = cell(found)
+            i.setToolTip(found if found.lower() == db.lower() or found.startswith(db + ' (')
+                         else tr(f'Nel .env è indicato "{db}", che non c\'è', f'.env says "{db}", which is missing'))
+            t.setItem(r, 3, i)
             c = php_combo(self.panel, self.propose(s))
             t.setCellWidget(r, 4, c)
         for db in src.orphan_databases():
@@ -480,7 +483,7 @@ class ImportSites(QDialog):
         return list(dict.fromkeys(out))
 
     def requests(self) -> tuple[list[Request], list[str]]:
-        have, sites, dbs = {d.lower(): d for d in self.source.databases}, [], []
+        sites, dbs = [], []
         for r in self.rows():
             s = self.table.item(r, 0).data(Qt.ItemDataRole.UserRole)
             if isinstance(s, str):
@@ -488,7 +491,7 @@ class ImportSites(QDialog):
                 continue
             sites.append(Request(s.folder, self.table.item(r, 1).text(), s.public,
                                  self.table.cellWidget(r, 4).currentData(),
-                                 have.get(s.db.name.lower(), '') if s.db else '', urls=s.urls,
+                                 self.source.database_of(s), urls=s.urls,
                                  origin=self.source.kind, engine=self.engine.currentData()))
         return sites, dbs
 

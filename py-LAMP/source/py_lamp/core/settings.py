@@ -172,9 +172,9 @@ def clean_name(text: str) -> str:
 
 
 def free_name(wanted: str, taken, limit: int = 63) -> str:
-    """wanted, oppure wanted-2, wanted-3... se e' gia' preso."""
+    """wanted, oppure wanted-1, wanted-2... se e' gia' preso."""
     taken = {t.lower() for t in taken}
-    name, n = wanted[:limit].rstrip('-'), 2
+    name, n = wanted[:limit].rstrip('-'), 1
     while name.lower() in taken:
         tail = f'-{n}'
         name, n = wanted[:limit - len(tail)].rstrip('-') + tail, n + 1

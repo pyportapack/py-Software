@@ -1,4 +1,4 @@
-# py-LAMP 1.0b5
+# py-LAMP 1.0
 
 > **Beta version.** Try it, but keep a copy of important sites and databases.
 
@@ -18,7 +18,8 @@ Portable Apache, PHP, MariaDB, MySQL, Redis and Mailpit for the
   message is really delivered.
 - **Redis** and **opcache** are ready for sites that need speed.
 - Imports sites from **Laragon 6**, **Laragon 8** and **XAMPP** by copying them:
-  nothing changes in the source folder.
+  nothing changes in the source folder. A Laravel site for MySQL or MariaDB that
+  comes without its database gets a new one, already set in `.env`.
 - Creates new sites **ready to use**: WordPress, Joomla, Moodle, e107, phpBB,
   MediaWiki and Laravel; or empty, empty with a database, from an archive (zip, tgz, 7z) or a folder.
   Each program is an INI file: to add one, create another in
@@ -114,7 +115,7 @@ with the program's own setup.
 The database of a site has the name of the site, and a user with the same name
 can do anything, but only on that database. The same goes for imported sites:
 name, user and password are updated in the copy. If the name is taken it becomes
-`name-2`; user names stop at 32 characters.
+`name-1`; user names stop at 32 characters.
 
 The default password is `1Pa$$w0rd`, the same for all sites: the databases
 only answer to this PC. **Options** lets you choose another one, used for the
@@ -156,7 +157,7 @@ py-NodeJS.
 An update only replaces the package files in `Bin\LAMP`: downloaded versions,
 sites and databases stay.
 
-## Limits of 1.0b5
+## Limits of 1.0
 
 - It is for working on your own PC, not for publishing sites: no HTTPS and no
   network access.

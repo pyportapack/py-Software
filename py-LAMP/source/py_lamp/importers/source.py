@@ -41,9 +41,22 @@ class Source:
     sites: list[SourceSite] = field(default_factory=list)
     databases: list[str] = field(default_factory=list)
 
+    def database_of(self, site: SourceSite) -> str:
+        """Il database del sito; '' se non c'e'. Un Laravel il cui .env ne indica
+        uno che manca usa quello con il nome del sito, se non e' di un altro."""
+        if not site.db:
+            return ''
+        have = {d.lower(): d for d in self.databases}
+        found = have.get(site.db.name.lower(), '')
+        if not found and site.kind == 'Laravel':
+            declared = {s.db.name.lower() for s in self.sites if s.db}
+            found = next((have[n] for n in (os.path.basename(site.folder).lower(), site.name)
+                          if n in have and n not in declared), '')
+        return found
+
     def orphan_databases(self) -> list[str]:
         """Database che nessun sito riconosciuto usa."""
-        used = {s.db.name.lower() for s in self.sites if s.db}
+        used = {self.database_of(s).lower() for s in self.sites}
         return [d for d in self.databases if d.lower() not in used]
 
 

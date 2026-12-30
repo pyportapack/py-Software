@@ -35,7 +35,7 @@ class Names(unittest.TestCase):
         self.assertEqual(clean_name('***'), 'sito')
 
     def test_free(self):
-        self.assertEqual(free_name('blog', {'Blog', 'blog-2'}), 'blog-3')
+        self.assertEqual(free_name('blog', {'Blog', 'blog-1'}), 'blog-2')
         self.assertEqual(len(free_name('a' * 63, {'a' * 63})), 63)
 
 

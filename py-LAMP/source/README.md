@@ -1,4 +1,4 @@
-# py-LAMP 1.0b5
+# py-LAMP 1.0
 
 <p align="center"><b>Programmi portatili per Windows 10/11 a 64 bit</b><br>
 <i>Portable programs for 64-bit Windows 10/11</i></p>
@@ -30,8 +30,6 @@ menu, gathers and starts them; py-MultiPack starts several side-by-side suites t
 
 ---
 
-> **Versione beta.** Provala, ma tieni una copia dei siti e dei database importanti.
-
 *Portable Apache, PHP, MariaDB, MySQL, Redis and Mailpit for the py-PortaPack suite.*
 Apache, PHP, MariaDB, MySQL, Redis e Mailpit portatili per la suite
 [py-PortaPack](https://pyportapack.github.io/). · [English version](README.en.md)
@@ -50,7 +48,8 @@ Apache, PHP, MariaDB, MySQL, Redis e Mailpit portatili per la suite
 - **Redis** e **opcache** sono già pronti, per i siti che hanno bisogno di
   velocità.
 - Importa i siti da **Laragon 6**, **Laragon 8** e **XAMPP** copiandoli: nella
-  cartella di origine non cambia nulla.
+  cartella di origine non cambia nulla. Un sito Laravel per MySQL o MariaDB che
+  arriva senza il suo database ne riceve uno nuovo, già scritto nel `.env`.
 - Crea siti nuovi **già pronti all'uso**: WordPress, Joomla, Moodle, e107, phpBB,
   MediaWiki e Laravel; oppure vuoti, vuoti con database, da un archivio (zip, tgz, 7z) o da una
   cartella. Ogni programma è un file INI: per aggiungerne uno basta crearne un
@@ -148,7 +147,7 @@ con la procedura del programma.
 Il database di un sito ha il nome del sito, e c'è un utente con lo stesso nome
 che può fare tutto, ma solo su quel database. Vale anche per i siti importati:
 nella copia il nome, l'utente e la password si aggiornano. Se il nome è già
-preso diventa `nome-2`; il nome di un utente si ferma a 32 caratteri.
+preso diventa `nome-1`; il nome di un utente si ferma a 32 caratteri.
 
 La password predefinita è `1Pa$$w0rd`, uguale per tutti i siti: i database
 rispondono solo a questo PC. In **Opzioni** se ne può scegliere un'altra, che
@@ -190,7 +189,7 @@ suite c'è py-NodeJS.
 Un aggiornamento sostituisce solo i file del pacchetto in `Bin\LAMP`: le versioni
 scaricate, i siti e i database restano.
 
-## Limiti della 1.0b5
+## Limiti della 1.0
 
 - Serve a lavorare sul proprio PC, non a pubblicare siti: niente HTTPS e niente
   accesso dalla rete.
