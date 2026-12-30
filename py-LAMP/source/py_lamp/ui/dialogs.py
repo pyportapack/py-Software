@@ -632,8 +632,7 @@ class Versions(QDialog):
         def go(report):
             servers = self.panel.servers
             if o.kind == 'php':
-                servers._kill(servers.php.pop(o.key, None))
-                servers.php_ports.pop(o.key, None)
+                servers.drop_php(o.key)
             else:
                 servers.stop_db(o.key)
             downloads.remove_tree(folder)

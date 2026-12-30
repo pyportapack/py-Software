@@ -4,9 +4,11 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
-from py_lamp.core import config
+from py_lamp.core import config, files
 from py_lamp.core.layout import Layout, is_downloaded
+from py_lamp.core.services import Servers
 from py_lamp.core.settings import Settings, Site, SiteList, clean_name, free_name, valid_name
 from py_lamp.core.versions import clash, engines, php_versions
 
@@ -167,6 +169,50 @@ class Httpd(Base):
         self.assertIn('\nextension=mysqli\n', new)
         self.assertIn('\nextension=php_mysqli.dll\n', old)
         self.assertLess(new.index('memory_limit=512M'), new.index('memory_limit=1G'))
+
+
+class KeepPhp(Base):
+    def setUp(self):
+        super().setUp()
+        self.layout.create()
+        for series in ('8.4', '7.4'):
+            touch(self.layout.bin, 'php', series, 'php-cgi.exe')
+        self.sites = SiteList(self.layout.sites_ini)
+        self.servers = Servers(self.layout, Settings(), self.sites)
+        self.killed = []
+        self.servers._start = lambda *a: mock.Mock(poll=lambda: None)
+        self.servers._kill = lambda p: p and self.killed.append(p)
+
+    def test_kept_when_sites_change(self):
+        s = self.servers
+        s.start_php()
+        first, port = s.php['8.4'], s.php_ports['8.4']
+        self.sites.put(Site('uno', php='7.4'))
+        s.start_php()
+        self.assertEqual((s.php['8.4'], s.php_ports['8.4'], self.killed), (first, port, []))
+        self.assertIn('7.4', s.php)
+        old = s.php['7.4']
+        self.sites.remove('uno')
+        s.start_php()
+        self.assertEqual((list(s.php), self.killed), (['8.4'], [old]))
+
+    def test_restarted_when_settings_change(self):
+        s = self.servers
+        s.start_php()
+        first = s.php['8.4']
+        s.settings.mail_port += 1
+        s.start_php()
+        self.assertEqual(self.killed, [first])
+        self.assertIsNot(s.php['8.4'], first)
+
+    def test_busy_folder(self):
+        folder = os.path.join(self.dir, 'sito')
+        self.assertFalse(files.busy(folder))
+        touch(folder, 'a.txt', text='x')
+        self.assertFalse(files.busy(folder))
+        with open(os.path.join(folder, 'a.txt')):
+            self.assertTrue(files.busy(folder))
+        self.assertEqual(os.listdir(folder), ['a.txt'])
 
 
 class Detect(Base):

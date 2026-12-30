@@ -159,6 +159,20 @@ class _FileOp(ctypes.Structure):
                 ('hNameMappings', ctypes.c_void_p), ('lpszProgressTitle', wt.LPCWSTR)]
 
 
+def busy(folder: str) -> bool:
+    """Se un programma ha aperto un file della cartella, o ci sta lavorando
+    dentro, Windows non la lascia rinominare."""
+    probe = folder.rstrip('\\/') + '.busy'
+    try:
+        os.rename(folder, probe)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    os.rename(probe, folder)
+    return False
+
+
 def recycle(folder: str) -> bool:
     """Nel Cestino. Dove il Cestino non c'e' (chiavette) Windows chiede
     conferma prima di cancellare; False se l'utente rinuncia."""

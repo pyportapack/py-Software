@@ -507,9 +507,12 @@ class Sites:
         if with_db and site.databases:
             self.servers.start_db(site.engine)          # prima di togliere i file
         apache = self.servers.apache_on
-        self.servers.stop_apache()                      # tiene aperti i file del sito
+        folder = self.folder(site.name)
+        self.servers.stop_apache(php=False)             # tiene aperti i file del sito
+        # PHP serve anche altri siti: si ferma solo se sta lavorando in questo
+        if files.busy(folder) or site.data and files.busy(self.data_folder(site)):
+            self.servers.drop_php(site.php or self.servers.settings.php)
         try:
-            folder = self.folder(site.name)
             if os.path.isdir(folder) and (not files.recycle(folder) or os.path.isdir(folder)):
                 return False
             if site.data and os.path.isdir(self.data_folder(site)):
