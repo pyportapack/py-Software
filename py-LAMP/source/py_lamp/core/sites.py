@@ -422,7 +422,23 @@ class Sites:
                 raise ServiceError(r.stderr.decode('utf-8', 'replace').strip()[-800:] or 'replace.php') from None
             total['cells'] += out['cells']
             total['warnings'] += out['warnings']
+        if site.kind == 'phpBB':
+            try:
+                self._phpbb_host(site)
+            except DbError as e:        # tabelle diverse: il resto va avanti
+                total['warnings'].append(str(e))
         return total
+
+    def _phpbb_host(self, site: Site) -> None:
+        """Con nome del server e dominio vuoti phpBB usa l'indirizzo con cui lo si
+        apre; le impostazioni stanno anche nella sua cache, che si rifa' da sola."""
+        folder = self.folder(site.name)
+        cfg = appconfig.read(folder, site.kind)
+        if cfg and cfg.name in site.databases:
+            self.servers.client(site.engine).sql(
+                f'UPDATE {ident(cfg.prefix + "config")} SET config_value = \'\' WHERE config_name IN '
+                "('server_name', 'cookie_domain', 'force_server_vars')", cfg.name)
+            files.remove_tree(os.path.join(folder, 'cache', 'production'))
 
     def php_cli(self, series: str = '') -> list[str]:
         have = php_versions(self.layout)
