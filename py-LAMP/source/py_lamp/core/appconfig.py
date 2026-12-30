@@ -238,26 +238,82 @@ def is_multisite(folder: str) -> bool:
         r"""define\s*\(\s*['"]MULTISITE['"]\s*,\s*true""", _blank(_read(path)), re.I))
 
 
-def fix_server_files(folder: str, public: str, old: str) -> list[str]:
+def defines(folder: str, const: str) -> bool:
+    """Se wp-config.php definisce gia' una costante."""
+    path = os.path.join(folder, 'wp-config.php')
+    return os.path.isfile(path) and bool(re.search(
+        r"""define\s*\(\s*['"]""" + const + r"""['"]""", _blank(_read(path))))
+
+
+def path_pairs(old: str, new: str) -> list[list[str]]:
+    """Una cartella e la nuova, come si scrivono con /, con \\ e con \\\\."""
+    old, new = old.rstrip('\\/'), new.rstrip('\\/')
+    out = {old.replace('\\', '/'): new.replace('\\', '/')}
+    if re.match(r'[A-Za-z]:|\\\\', old):        # non i percorsi di un server Linux
+        a, b = old.replace('/', '\\'), new.replace('/', '\\')
+        out |= {a.replace('\\', '\\\\'): b.replace('\\', '\\\\'), a: b}
+    return [[a, b] for a, b in out.items() if a and a.lower() != b.lower()]
+
+
+def server_files(folder: str, public: str, kind: str = '') -> list[str]:
+    """I file con percorsi o impostazioni del server, relativi alla cartella:
+    .htaccess e .user.ini a ogni livello e la configurazione del programma."""
+    found = []
+    for base, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if d.lower() not in ('vendor', 'node_modules', '.git')]
+        found += [os.path.relpath(os.path.join(base, n), folder) for n in names if n.lower() in ('.htaccess', '.user.ini')]
+    for base in dict.fromkeys(('', public)):
+        for name in dict.fromkeys(('wp-config.php', '.env', FILES.get(kind, ''))):
+            if name and os.path.isfile(os.path.join(folder, base, name)):
+                found.append(os.path.join(base, name))
+    return list(dict.fromkeys(found))
+
+
+def fix_server_files(folder: str, public: str, old: str, kind: str = '') -> list[str]:
     """Nella copia: i percorsi della vecchia cartella diventano quelli nuovi, e
     le righe php_value di .htaccess (solo per mod_php) si disattivano, perche'
     qui darebbero errore 500. Restituisce i file cambiati."""
     changed = []
-    for base in dict.fromkeys(('', public)):
-        for name in ('.htaccess', '.user.ini', 'wp-config.php', '.env'):
-            path = os.path.join(folder, base, name)
-            if not os.path.isfile(path):
-                continue
-            text = new = _read(path)
-            for a, b in ((old.replace('\\', '/'), folder.replace('\\', '/')),
-                         (old.replace('\\', '\\\\'), folder.replace('\\', '\\\\')), (old, folder)):
-                new = re.sub(re.escape(a) + r'(?=[\\/\'"\s]|$)', lambda _: b, new, flags=re.I)
-            if name == '.htaccess':
-                new = _disable_php_value(new)
-            if new != text:
-                _write(path, new)
-                changed.append(os.path.join(base, name))
+    for name in server_files(folder, public, kind):
+        path = os.path.join(folder, name)
+        text = new = _read(path)
+        for a, b in path_pairs(old, folder):
+            new = re.sub(re.escape(a) + r'(?=[\\/\'"\s]|$)', lambda _: b, new, flags=re.I)
+        if name.lower().endswith('.htaccess'):
+            new = _disable_php_value(new)
+        if new != text:
+            _write(path, new)
+            changed.append(name)
     return changed
+
+
+def fix_auth_files(folder: str) -> tuple[list[str], list[str]]:
+    """AuthUserFile vuole un percorso completo: se il file non c'e' si cerca
+    nella copia con la stessa posizione. (file corretti, file da sistemare)"""
+    fixed, missing = [], []
+    for name in server_files(folder, ''):
+        if not name.lower().endswith('.htaccess'):
+            continue
+        path = os.path.join(folder, name)
+        text = _read(path)
+
+        def one(m):
+            target = m[2].strip('"\'')
+            if os.path.isabs(target) and os.path.isfile(target):
+                return m[0]
+            parts = [p for p in re.split(r'[\\/]', target) if p]
+            places = [os.path.join(folder, *parts[i:]) for i in range(1, len(parts))]
+            places.append(os.path.join(os.path.dirname(path), parts[-1] if parts else ''))
+            found = next((p for p in places if os.path.isfile(p)), '')
+            if not found:
+                missing.append(name)
+                return m[0]
+            return m[1] + '"' + os.path.abspath(found).replace('\\', '/') + '"'
+        new = re.sub(r'(?im)^([ \t]*AuthUserFile[ \t]+)("[^"\r\n]*"|\'[^\'\r\n]*\'|[^\s"\']+)', one, text)
+        if new != text:
+            _write(path, new)
+            fixed.append(name)
+    return fixed, list(dict.fromkeys(missing))
 
 
 def _disable_php_value(text: str) -> str:

@@ -13,7 +13,8 @@ DEFAULT_ENGINE = 'mariadb-11.8'
 # Utente e password proteggono un sito dagli altri siti, non dalla rete: i server
 # rispondono solo a questo PC. Dalle opzioni se ne puo' scegliere un'altra.
 DB_PASSWORD = '1Pa$$w0rd'
-ADMIN, ADMIN_EMAIL = 'admin', 'admin@example.com'      # dei siti creati gia' pronti
+ADMIN = 'admin'                 # dei siti creati gia' pronti
+OLD_EMAIL = 'admin@example.com'     # la predefinita fino alla 1.0, scritta anche in py-LAMP.ini
 NAME_RE = re.compile(r'[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?')
 
 
@@ -38,6 +39,7 @@ def _save(p: configparser.ConfigParser, path: str) -> None:
 @dataclass
 class Settings:
     http_port: int = 80
+    https_port: int = 443           # aperta solo se un sito usa HTTPS
     db_port: int = 3306
     php: str = DEFAULT_PHP
     engine: str = DEFAULT_ENGINE
@@ -52,14 +54,15 @@ class Settings:
     unattended: bool = True         # i siti nuovi nascono gia' pronti all'uso
     site_language: str = ''         # lingua dei siti nuovi; vuota: inglese
     admin_user: str = ADMIN
-    admin_email: str = ADMIN_EMAIL
+    admin_email: str = ''           # vuota: admin@<sito>.localhost
+    backup_dir: str = ''            # ultima cartella dei backup; relativa alla suite se ne fa parte
     engine_ports: dict[str, int] = field(default_factory=dict)      # porte degli altri motori
 
-    _KEYS = {'HttpPort': 'http_port', 'DbPort': 'db_port', 'Php': 'php', 'Engine': 'engine',
+    _KEYS = {'HttpPort': 'http_port', 'HttpsPort': 'https_port', 'DbPort': 'db_port', 'Php': 'php', 'Engine': 'engine',
              'Mailpit': 'mail', 'Redis': 'redis', 'MailPort': 'mail_port', 'MailWebPort': 'mail_web_port',
              'RedisPort': 'redis_port', 'Language': 'language', 'StartServers': 'start_servers',
              'DbPassword': 'db_password', 'Unattended': 'unattended', 'SiteLanguage': 'site_language',
-             'AdminUser': 'admin_user', 'AdminEmail': 'admin_email'}
+             'AdminUser': 'admin_user', 'AdminEmail': 'admin_email', 'BackupFolder': 'backup_dir'}
 
     @classmethod
     def load(cls, path: str) -> 'Settings':
@@ -87,7 +90,27 @@ class Settings:
             for engine, raw in p['EnginePorts'].items():
                 if raw.isdigit() and 0 < int(raw) < 65536:
                     s.engine_ports[engine] = int(raw)
+        if s.admin_email == OLD_EMAIL:
+            s.admin_email = ''
         return s
+
+    def backup_folder(self, root: str) -> str:
+        """L'ultima usata, se c'e' ancora; altrimenti Documents\\LAMP."""
+        folder = os.path.normpath(os.path.join(root, self.backup_dir)) if self.backup_dir else ''
+        if not os.path.isdir(folder):
+            folder = os.path.join(root, 'Documents', 'LAMP')
+            os.makedirs(folder, exist_ok=True)
+        return folder
+
+    def keep_backup_folder(self, root: str, folder: str) -> None:
+        """Dentro la suite senza la lettera, che puo' cambiare."""
+        folder, root = os.path.abspath(folder), os.path.abspath(root)
+        inside = (os.path.normcase(folder) + os.sep).startswith(os.path.normcase(root).rstrip(os.sep) + os.sep)
+        self.backup_dir = os.path.relpath(folder, root) if inside else folder
+
+    def email_for(self, name: str) -> str:
+        """L'e-mail dell'amministratore di un sito nuovo."""
+        return self.admin_email or f'{self.admin_user}@{name}.localhost'
 
     def site_password(self) -> str:
         """La password del database dei siti nuovi e importati."""
@@ -106,7 +129,7 @@ class Settings:
         return self.engine_ports[engine]
 
     def ports(self) -> set[int]:
-        return {self.http_port, self.db_port, self.mail_port, self.mail_web_port, self.redis_port,
+        return {self.http_port, self.https_port, self.db_port, self.mail_port, self.mail_web_port, self.redis_port,
                 *self.engine_ports.values()}
 
     def save(self, path: str) -> None:
@@ -133,9 +156,13 @@ class Site:
     origin: str = ''            # da dove e' stato importato
     admin: str = ''             # amministratore creato da py-LAMP
     data: bool = False          # ha dati fuori dal sito, in User\\LAMP\\data\\<sito>
+    no_update: bool = False     # WordPress: non si aggiorna da solo
+    https: bool = False
 
-    def url(self, port: int) -> str:
-        return f'http://{self.name}.localhost' + ('' if port == 80 else f':{port}')
+    def url(self, settings: Settings) -> str:
+        scheme, port, usual = (('https', settings.https_port, 443) if self.https
+                               else ('http', settings.http_port, 80))
+        return f'{scheme}://{self.name}.localhost' + ('' if port == usual else f':{port}')
 
 
 def valid_password(text: str) -> bool:
@@ -157,7 +184,8 @@ def valid_language(text: str) -> bool:
     return bool(re.fullmatch(r'([a-z]{2,3}([_-][A-Za-z]{2,8})?)?', text))
 
 
-VALID = {'site_language': valid_language, 'admin_user': valid_admin, 'admin_email': valid_email}
+VALID = {'site_language': valid_language, 'admin_user': valid_admin,
+         'admin_email': lambda text: not text or valid_email(text)}
 
 
 def valid_name(name: str) -> bool:
@@ -166,8 +194,9 @@ def valid_name(name: str) -> bool:
 
 
 def clean_name(text: str) -> str:
-    """Un nome valido ricavato da quello di una cartella."""
-    name = re.sub(r'[^a-z0-9]+', '-', text.lower()).strip('-')[:63].strip('-')
+    """Un nome valido ricavato da quello di una cartella; i trattini doppi e
+    tripli restano."""
+    name = re.sub(r'[^a-z0-9-]', '-', text.strip().lower()).strip('-')[:63].strip('-')
     return name if valid_name(name) else 'sito'
 
 
@@ -194,7 +223,7 @@ class SiteList:
             self.sites[name] = Site(
                 name, o.get('Public', ''), o.get('Php', ''), o.get('Kind', ''), o.get('Engine', ''),
                 [d for d in o.get('Databases', '').split('|') if d], o.get('User', ''), o.get('Origin', ''),
-                o.get('Admin', ''), o.get('Data', '') == 'true')
+                o.get('Admin', ''), *(o.get(key, '') == 'true' for key in ('Data', 'NoUpdate', 'Https')))
 
     def __iter__(self):
         return iter(sorted(self.sites.values(), key=lambda s: s.name))
@@ -220,5 +249,6 @@ class SiteList:
         for s in self:
             p[s.name] = {'Public': s.public, 'Php': s.php, 'Kind': s.kind, 'Engine': s.engine,
                          'Databases': '|'.join(s.databases), 'User': s.user, 'Origin': s.origin, 'Admin': s.admin,
-                         'Data': 'true' if s.data else ''}
+                         'Data': 'true' if s.data else '', 'NoUpdate': 'true' if s.no_update else '',
+                         'Https': 'true' if s.https else ''}
         _save(p, self.path)

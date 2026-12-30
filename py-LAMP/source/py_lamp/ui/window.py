@@ -20,12 +20,12 @@ from ..core.files import Cancelled
 from ..core.layout import Layout
 from ..core.services import PortBusy, Servers
 from ..core.settings import Settings, Site, SiteList
-from ..core.sites import AlreadyThere, Missing, Sites
+from ..core.sites import AlreadyThere, Missing, Result, Sites
 from ..core.versions import engine_label, engines, php_versions
 from ..core.winapi import NO_WINDOW, port_owner
 from ..i18n import tr
 from . import style, worker
-from .dialogs import (DeleteSite, Details, ImportSites, NewSite, Options, RestoreSite, Results, Versions, ask, cell,
+from .dialogs import (AskName, DeleteSite, Details, ImportSites, NewSite, Options, RestoreSite, Results, Versions, ask, cell,
                       engine_combo, php_combo, table)
 
 # Serie mostrate anche senza aver aperto l'elenco delle versioni.
@@ -151,7 +151,7 @@ class Window(QMainWindow):
             r = t.rowCount()
             t.insertRow(r)
             i = cell(site.name)
-            i.setToolTip(site.url(self.settings.http_port))
+            i.setToolTip(site.url(self.settings))
             t.setItem(r, 0, i)
             t.setItem(r, 1, cell(site.kind or tr('da compilare', 'to be built')))
             for col, combo in ((2, php_combo(self, site.php)),
@@ -293,11 +293,11 @@ class Window(QMainWindow):
                 return False
 
     def other_port(self, e: PortBusy) -> bool:
-        new = {80: 8080, 3306: 3307}.get(e.port, e.port + 1)
+        new = {80: 8080, 443: 8443, 3306: 3307}.get(e.port, e.port + 1)
         used, extra = self.settings.ports(), {'mail_port': 'Mailpit', 'mail_web_port': 'Mailpit', 'redis_port': 'Redis'}
         while new in used or port_owner(new) is not None:
             new += 1
-        what = 'Apache' if e.what == 'http' else extra.get(e.what) or engine_label(e.what)
+        what = {'http': 'Apache', 'https': 'HTTPS'}.get(e.what) or extra.get(e.what) or engine_label(e.what)
         if not ask(self, tr(f'La porta {e.port}, che serve a {what}, è già usata da {e.owner}.\n\n'
                             f'Puoi chiudere quel programma, oppure usare la porta {new}: '
                             'gli indirizzi nei siti si aggiornano.',
@@ -306,9 +306,10 @@ class Window(QMainWindow):
                             'the addresses in the sites are updated.'),
                    tr(f'Usa la porta {new}', f'Use port {new}')):
             return False
-        if e.what == 'http':
+        if e.what in ('http', 'https'):
+            http, https = (new, 0) if e.what == 'http' else (self.settings.http_port, new)
             return self.attempt(tr('Cambio la porta', 'Changing the port'),
-                                lambda report: self.ops.change_ports(new, self.settings.db_port))
+                                lambda report: self.ops.change_ports(http, self.settings.db_port, https))
         if e.what in extra:
             return self.attempt(tr('Cambio la porta', 'Changing the port'),
                                 lambda report: self.servers.set_extra_port(e.what, new))
@@ -392,7 +393,7 @@ class Window(QMainWindow):
         if not self.servers.apache_on and not self.attempt(
                 tr('Avvio i server', 'Starting the servers'), lambda report: self.servers.start()):
             return
-        webbrowser.open(site.url(self.settings.http_port))
+        webbrowser.open(site.url(self.settings))
 
     def open_home(self) -> None:
         if self.servers.apache_on or self.attempt(
@@ -415,9 +416,23 @@ class Window(QMainWindow):
                                               if recipes.lacks_vendor(self.ops, site) else ''),
                         lambda: self.composer(site, 'install'))
             m.addAction('composer update...', lambda: self.composer(site, 'update'))
+        if site.kind == 'Laravel' and site.databases:
+            m.addAction(tr('Crea le tabelle...', 'Create the tables...'), lambda: self.migrate(site))
         if site.databases:
             m.addAction(tr('Dati del database...', 'Database details...'),
                         lambda: Details(self.front(), self.ops.details(site)).exec())
+        m.addSeparator()
+        if site.kind == 'WordPress':
+            a = m.addAction(tr('Aggiornamenti automatici', 'Automatic updates'))
+            a.setCheckable(True)
+            a.setChecked(not site.no_update)
+            a.triggered.connect(lambda on: self.auto_update(site, on))
+        a = m.addAction(tr('Usa HTTPS', 'Use HTTPS'))
+        a.setCheckable(True)
+        a.setChecked(site.https)
+        a.triggered.connect(lambda on: self.use_https(site, on))
+        m.addAction(tr('Duplica...', 'Duplicate...'), lambda: self.duplicate(site))
+        m.addAction(tr('Rinomina...', 'Rename...'), lambda: self.rename(site))
         m.addSeparator()
         m.addAction(tr('Backup sito...', 'Site backup...'), lambda: self.backup_site(site))
         m.addAction(tr('Elimina...', 'Delete...'), lambda: self.delete(site))
@@ -431,7 +446,7 @@ class Window(QMainWindow):
     def open_admin(self, site: Site) -> None:
         if self.servers.apache_on or self.attempt(
                 tr('Avvio i server', 'Starting the servers'), lambda report: self.servers.start()):
-            webbrowser.open(site.url(self.settings.http_port) + appconfig.ADMIN_PAGES[site.kind])
+            webbrowser.open(site.url(self.settings) + appconfig.ADMIN_PAGES[site.kind])
 
     def open_folder(self, site: Site) -> None:
         folder = self.ops.folder(site.name)
@@ -481,13 +496,74 @@ class Window(QMainWindow):
             box.exec()
         self.refresh()
 
+    def migrate(self, site: Site) -> None:
+        if not ask(self.front(), tr(
+                f'Creare nel database di "{site.name}" le tabelle che mancano?\n\nÈ il comando di Laravel '
+                '"artisan migrate". Se il sito ha già dei dati fai prima un backup.',
+                f'Create the missing tables in the database of "{site.name}"?\n\nThis is the Laravel command '
+                '"artisan migrate". If the site already has data, back it up first.'),
+                tr('Crea le tabelle', 'Create the tables')):
+            return
+        out = []
+        if self.attempt(tr(f'{site.name}: creo le tabelle', f'{site.name}: creating the tables'),
+                        lambda report: out.extend(recipes.migrate(self.ops, site, report)), True):
+            box = QMessageBox(QMessageBox.Icon.Information, 'py-LAMP', tr(
+                f'Tabelle di "{site.name}" a posto.', f'The tables of "{site.name}" are ready.'),
+                QMessageBox.StandardButton.Ok, self.front())
+            box.setDetailedText('\n'.join(out))
+            box.exec()
+        self.refresh()
+
+    def auto_update(self, site: Site, on: bool) -> None:
+        self.attempt(tr(f'{site.name}: aggiornamenti automatici', f'{site.name}: automatic updates'),
+                     lambda report: self.ops.set_no_update(site, not on))
+
+    def use_https(self, site: Site, on: bool) -> None:
+        out = []
+        self.attempt(tr(f'{site.name}: cambio indirizzo', f'{site.name}: changing address'),
+                     lambda report: out.extend(self.ops.set_https(site, on, report)))
+        self.refresh()
+        if out:
+            Results(self.front(), [Result(site.name, warnings=out)]).exec()
+
+    def _named(self, title: str, text: str, ok: str, name: str, work, func) -> None:
+        """Chiede un nome, lavora e mostra l'esito se c'e' qualcosa da dire."""
+        d = AskName(self.front(), title, text, ok, name)
+        if not d.exec():
+            return
+        out, new = [], d.value()
+
+        def go(report):
+            out[:] = [func(new, report)]
+        self.attempt(work, go, True)
+        self.refresh()
+        if out and out[0].warnings:
+            Results(self.front(), out).exec()
+
+    def duplicate(self, site: Site) -> None:
+        self._named(tr('Duplica sito', 'Duplicate site'), tr(
+            f'Si copiano file, database e impostazioni di "{site.name}". L\'originale non cambia.',
+            f'The files, the database and the settings of "{site.name}" are copied. The original does not change.'),
+            tr('Duplica', 'Duplicate'), self.ops.free(site.name),
+            tr(f'Duplico {site.name}', f'Duplicating {site.name}'),
+            lambda name, report: self.ops.duplicate(site, name, report))
+
+    def rename(self, site: Site) -> None:
+        self._named(tr('Rinomina sito', 'Rename site'), tr(
+            f'Cambiano anche l\'indirizzo, la cartella e il database di "{site.name}".',
+            f'The address, the folder and the database of "{site.name}" change too.'),
+            tr('Rinomina', 'Rename'), site.name, tr(f'Rinomino {site.name}', f'Renaming {site.name}'),
+            lambda name, report: self.ops.rename(site, name, report))
+
     def new_site(self) -> None:
         self._create(NewSite(self), tr('Creo il sito', 'Creating the site'))
 
     def _backups(self) -> str:
-        folder = os.path.join(self.layout_.root, 'Documents', 'LAMP')
-        os.makedirs(folder, exist_ok=True)
-        return folder
+        return self.settings.backup_folder(self.layout_.root)
+
+    def _keep_backups(self, path: str) -> None:
+        self.settings.keep_backup_folder(self.layout_.root, os.path.dirname(path))
+        self.settings.save(self.layout_.settings)
 
     def restore_site(self) -> None:
         path = QFileDialog.getOpenFileName(self, tr('Backup da ripristinare', 'Backup to restore'), self._backups(),
@@ -495,6 +571,7 @@ class Window(QMainWindow):
         if not path:
             return
         path = os.path.normpath(path)
+        self._keep_backups(path)
         saved = archives.saved(path)
         if not saved:
             self.show_error(archives.ArchiveError(tr(
@@ -541,6 +618,7 @@ class Window(QMainWindow):
             os.path.join(self._backups(), f'{site.name}_backup_{time.strftime("%Y%m%d-%H%M")}.zip'), 'Zip (*.zip)')[0]
         if not path:
             return False
+        self._keep_backups(path)
         out = []
         if not self.attempt(tr(f'Backup di {site.name}', f'Backing up {site.name}'),
                             lambda report: out.extend(self.ops.save_site(site, os.path.normpath(path), report)), True):
@@ -581,8 +659,8 @@ class Window(QMainWindow):
         s.unattended, s.site_language = d.ready.isChecked(), d.site_language.currentData()
         s.admin_user, s.admin_email = d.admin.text(), d.email.text()
         s.save(self.layout_.settings)
-        ports = (d.http.value(), d.db.value())
-        if ports != (s.http_port, s.db_port):
+        ports = (d.http.value(), d.db.value(), d.https.value())
+        if ports != (s.http_port, s.db_port, s.https_port):
             self.attempt(tr('Cambio le porte', 'Changing the ports'), lambda report: self.ops.change_ports(*ports))
         self.refresh()
 

@@ -9,6 +9,7 @@ import html
 import os
 import re
 
+from . import appconfig
 from .layout import Layout
 from .settings import Settings, Site, SiteList
 
@@ -56,12 +57,13 @@ def php_ini(layout: Layout, folder: str, series: str, settings: Settings) -> str
              'opcache.cache_id=py-LAMP-' + hashlib.sha1(layout.user.lower().encode()).hexdigest()[:12],
              # Il compilato resta su disco: anche dopo un riavvio le pagine partono pronte.
              f'opcache.file_cache="{cache}"', 'opcache.file_cache_fallback=1']
-    ca = os.path.join(layout.bin, 'cacert.pem')
-    if os.path.isfile(ca):
+    # con HTTPS locale: quelle di cacert.pem piu' l'autorita' di py-LAMP
+    ca = next((p for p in (layout.ca_bundle, os.path.join(layout.bin, 'cacert.pem')) if os.path.isfile(p)), '')
+    if ca:
         lines += [f'curl.cainfo="{ca}"', f'openssl.cafile="{ca}"']
     if settings.mail:
-        lines += ['SMTP=127.0.0.1', f'smtp_port={settings.mail_port}', 'sendmail_from=py-lamp@localhost',
-                  f'auto_prepend_file="{os.path.join(DATA, "mail.php")}"']
+        lines += ['SMTP=127.0.0.1', f'smtp_port={settings.mail_port}', 'sendmail_from=py-lamp@localhost']
+    lines.append(f'auto_prepend_file="{os.path.join(DATA, "prepend.php")}"')
     old = tuple(int(x) for x in series.split('.')) < (7, 2)     # vuole il nome del file
     for name in EXTENSIONS:
         if os.path.isfile(os.path.join(ext, f'php_{name}.dll')):
@@ -86,19 +88,23 @@ def httpd_conf(layout: Layout, settings: Settings, sites, php_ports: dict[str, i
     """php_ports: {'8.4': porta di php-cgi}. PHP gira a parte (FastCGI): lo
     stesso Apache serve siti con versioni diverse, anche la 5.6. Se la versione
     di un sito non c'e' il sito risponde 503, mai con i sorgenti."""
-    folder, port = layout.apache, settings.http_port
+    folder, port, secure = layout.apache, settings.http_port, any(s.https for s in sites)
     out = ['# Creato da py-LAMP a ogni avvio: non modificare, le aggiunte vanno in httpd-user.conf',
            f'ServerRoot {conf_path(folder)}',
            # Anche ::1: il browser lo prova per primo e su Windows un rifiuto
            # costa fino a 2 secondi per ogni nuova connessione.
            f'Listen 127.0.0.1:{port}', f'Listen [::1]:{port}',
+           *([f'Listen {ip}:{settings.https_port} https' for ip in ('127.0.0.1', '[::1]')] if secure else []),
            'ServerName localhost',
            f'PidFile {conf_path(os.path.join(layout.tmp, "httpd.pid"))}',
            f'ErrorLog {conf_path(os.path.join(layout.log, "apache-error.log"))}',
            'LogLevel warn', 'ServerTokens Prod', 'ServerSignature Off',
            'AcceptFilter http none', 'EnableSendfile Off', 'EnableMMAP Off', 'Timeout 600']
-    out += [f'LoadModule {m}_module modules/mod_{m}.so' for m in MODULES
+    out += [f'LoadModule {m}_module modules/mod_{m}.so' for m in MODULES + (['socache_shmcb', 'ssl'] if secure else [])
             if os.path.isfile(os.path.join(folder, 'modules', f'mod_{m}.so'))]
+    if secure:
+        out += ['SSLProtocol -all +TLSv1.2 +TLSv1.3', 'SSLSessionCache ' + conf_path(
+            'shmcb:' + os.path.join(layout.tmp, 'ssl') + '(512000)')]
     out += ['TypesConfig conf/mime.types', 'DirectoryIndex index.php index.html index.htm',
             'AddType application/x-httpd-php .php', 'ProxyFCGIBackendType GENERIC',
             'LogFormat "%h %t \\"%r\\" %>s %b %v" py',
@@ -111,20 +117,47 @@ def httpd_conf(layout: Layout, settings: Settings, sites, php_ports: dict[str, i
     out += ['', '# http://localhost: elenco dei siti',
             f'<VirtualHost 127.0.0.1:{port} [::1]:{port}>', '    ServerName localhost', f'    DocumentRoot {www}',
             f'    <Directory {www}>', '        Require all granted', '    </Directory>', '</VirtualHost>']
+    if secure:          # il primo risponde a tutti i nomi senza HTTPS
+        out += ['', *_secure(layout, settings, ''), '    ServerName localhost', *_send_to('http', port), '</VirtualHost>']
     for site in sites:
-        out += ['', f'<VirtualHost 127.0.0.1:{port} [::1]:{port}>',
-                f'    ServerName {site.name}.localhost', f'    ServerAlias *.{site.name}.localhost',
-                *_site(layout, site, php_ports.get(site.php or settings.php, 0)), '</VirtualHost>']
+        names = [f'    ServerName {site.name}.localhost', f'    ServerAlias *.{site.name}.localhost']
+        body = [*names, *_site(layout, site, php_ports.get(site.php or settings.php, 0)), '</VirtualHost>']
+        plain = f'<VirtualHost 127.0.0.1:{port} [::1]:{port}>'
+        if site.https:
+            out += ['', plain, *names, *_send_to('https', settings.https_port), '</VirtualHost>',
+                    *_secure(layout, settings, site.name), *body]
+        else:
+            out += ['', plain, *body]
     own = os.path.join(layout.user, 'httpd-user.conf')
     if os.path.isfile(own):
         out += ['', f'Include {conf_path(own)}']
     return '\n'.join(out) + '\n'
 
 
+def _secure(layout: Layout, settings: Settings, name: str) -> list[str]:
+    folder = os.path.join(layout.cert, 'siti', name) if name else os.path.join(layout.cert, 'localhost')
+    return [f'<VirtualHost 127.0.0.1:{settings.https_port} [::1]:{settings.https_port}>', '    SSLEngine on',
+            f'    SSLCertificateFile {conf_path(os.path.join(folder, "sito.crt"))}',
+            f'    SSLCertificateKeyFile {conf_path(os.path.join(folder, "sito.key"))}']
+
+
+def _send_to(scheme: str, port: int) -> list[str]:
+    """Stessa pagina con l'altro protocollo. Non definitivo (307), altrimenti il
+    browser continuerebbe anche dopo aver tolto HTTPS."""
+    where = '' if port == (443 if scheme == 'https' else 80) else f':{port}'
+    return ['    RewriteEngine On',
+            f'    RewriteRule ^ {scheme}://%{{SERVER_NAME}}{where}%{{REQUEST_URI}} [R=307,L,NE]']
+
+
 def _site(layout: Layout, site: Site, fcgi: int) -> list[str]:
     out = [f'    DocumentRoot {conf_path(document_root(layout, site))}']
     if not fcgi:
         return out + ['    RewriteEngine On', '    RewriteRule ^ - [R=503,L]']
+    if site.kind == 'WordPress':        # le legge prepend.php
+        if site.no_update:
+            out.append('    SetEnv PYLAMP_NO_UPDATE "1"')
+        if not appconfig.defines(os.path.join(layout.sites, site.name), 'WP_TEMP_DIR'):
+            out.append(f'    SetEnv PYLAMP_TMP "{fwd(layout.site_tmp(site.name))}/"')
     return out + [
         f'    <Directory {conf_path(os.path.join(layout.sites, site.name))}>',
         '        AllowOverride All', '        Options FollowSymLinks Indexes', '        Require all granted',
@@ -178,7 +211,7 @@ def redis_conf(settings: Settings) -> str:
 
 
 def home_page(settings: Settings, sites: SiteList) -> str:
-    rows = ''.join(f'<li><a href="{html.escape(s.url(settings.http_port))}">{html.escape(s.name)}</a>'
+    rows = ''.join(f'<li><a href="{html.escape(s.url(settings))}">{html.escape(s.name)}</a>'
                    f' <small>{html.escape(s.kind)}</small></li>' for s in sites)
     return ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>py-LAMP</title><style>'
             'body{font:16px "Segoe UI",sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;color:#1b2b30}'
@@ -191,6 +224,12 @@ def write_text(path: str, text: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(text)
+
+
+def needs_build(folder: str) -> bool:
+    """Un sito senza pagine pronte ma con i sorgenti da compilare."""
+    return any(os.path.isfile(os.path.join(folder, n)) for n in (
+        'package.json', '_config.yml', 'Gemfile', 'hugo.toml', 'mkdocs.yml'))
 
 
 def detect(folder: str) -> tuple[str, str]:

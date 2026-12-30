@@ -66,8 +66,47 @@ class Files(Base):
             sites.put(Site('../x'))
 
     def test_url(self):
-        self.assertEqual(Site('a').url(80), 'http://a.localhost')
-        self.assertEqual(Site('a').url(8080), 'http://a.localhost:8080')
+        self.assertEqual(Site('a').url(Settings()), 'http://a.localhost')
+        self.assertEqual(Site('a').url(Settings(http_port=8080)), 'http://a.localhost:8080')
+
+
+    def test_triple_hyphens(self):
+        self.assertEqual(clean_name('a---b'), 'a---b')
+        self.assertEqual(clean_name(' Mio.Sito_1\n'), 'mio-sito-1')
+        self.assertTrue(valid_name(clean_name('a---b')))
+
+    def test_sites_of_1_0(self):
+        """Il sites.ini di prima si legge senza perdite; niente si accende da solo."""
+        touch(self.layout.sites_ini, text='[blog]\nPublic=web\nPhp=7.4\nKind=WordPress\nEngine=mariadb-11.8\n'
+              'Databases=blog\nUser=blog\nOrigin=Laragon\nAdmin=admin\nData=true\n')
+        sites = SiteList(self.layout.sites_ini)
+        want = Site('blog', 'web', '7.4', 'WordPress', 'mariadb-11.8', ['blog'], 'blog', 'Laragon', 'admin', True)
+        self.assertEqual(sites.get('blog'), want)
+        want.no_update = want.https = True
+        sites.put(want)
+        self.assertEqual(SiteList(self.layout.sites_ini).get('blog'), want)
+
+    def test_email(self):
+        touch(self.layout.settings, text='[Options]\nAdminEmail=admin@example.com\n')
+        s = Settings.load(self.layout.settings)
+        self.assertEqual((s.admin_email, s.email_for('uno')), ('', 'admin@uno.localhost'))
+        self.assertEqual(Settings(admin_email='io@miosito.it').email_for('uno'), 'io@miosito.it')
+
+    def test_backup_folder(self):
+        s, root = Settings(), self.layout.root
+        usual = os.path.join(root, 'Documents', 'LAMP')
+        self.assertEqual(s.backup_folder(root), usual)
+        inside = os.path.join(root, 'Documents', 'altra')
+        os.makedirs(inside)
+        s.keep_backup_folder(root, inside)
+        self.assertEqual(s.backup_dir, os.path.join('Documents', 'altra'))      # vale anche con un'altra lettera
+        self.assertEqual(s.backup_folder(root), inside)
+        s.save(self.layout.settings)
+        self.assertEqual(Settings.load(self.layout.settings).backup_folder(root), inside)
+        s.keep_backup_folder(root, self.dir)
+        self.assertEqual(s.backup_dir, os.path.abspath(self.dir))
+        s.backup_dir = os.path.join(self.dir, 'non esiste')
+        self.assertEqual(s.backup_folder(root), usual)
 
 
 class Versions(Base):
@@ -137,7 +176,41 @@ class Httpd(Base):
         self.assertIn('smtp_port=1125', config.php_ini(self.layout, self.dir, '8.4', s))
         s.mail = s.redis = False
         self.assertNotIn('SetEnv', config.httpd_conf(self.layout, s, [], {}))
-        self.assertNotIn('auto_prepend_file', config.php_ini(self.layout, self.dir, '8.4', s))
+        self.assertNotIn('smtp_port', config.php_ini(self.layout, self.dir, '8.4', s))
+
+    def test_wordpress(self):
+        def conf(**more):
+            return self.conf([Site('a', kind='WordPress', **more), Site('b')], {'8.4': 9001})
+        self.assertIn('auto_prepend_file="' + os.path.join(config.DATA, 'prepend.php'),
+                      config.php_ini(self.layout, self.dir, '8.4', Settings(mail=False)))
+        self.assertNotIn('PYLAMP_NO_UPDATE', conf())
+        self.assertEqual(conf(no_update=True).count('SetEnv PYLAMP_NO_UPDATE "1"'), 1)
+        self.assertEqual(conf().count('/tmp/siti/a/"'), 1)
+        self.assertNotIn('/tmp/siti/b', conf())
+        # quella scelta nel sito vince
+        touch(self.layout.sites, 'a', 'wp-config.php', text="<?php\n// define('WP_TEMP_DIR', 'x');\n")
+        self.assertIn('PYLAMP_TMP', conf())
+        touch(self.layout.sites, 'a', 'wp-config.php', text="<?php\ndefine( 'WP_TEMP_DIR', 'x' );\n")
+        self.assertNotIn('PYLAMP_TMP', conf())
+
+    def test_https_only_if_used(self):
+        text = self.conf([Site('a')], {'8.4': 9001})
+        self.assertNotIn('443', text)
+        self.assertNotIn('ssl', text.lower())
+
+    def test_https(self):
+        touch(self.layout.apache, 'modules', 'mod_ssl.so')
+        text = self.conf([Site('a'), Site('b', https=True)], {'8.4': 9001})
+        self.assertEqual([x for x in text.splitlines() if x.startswith('Listen')],
+                         ['Listen 127.0.0.1:80', 'Listen [::1]:80', 'Listen 127.0.0.1:443 https', 'Listen [::1]:443 https'])
+        self.assertIn('LoadModule ssl_module', text)
+        self.assertEqual(text.count('SSLEngine on'), 2)             # b e i nomi senza HTTPS
+        self.assertIn('RewriteRule ^ https://%{SERVER_NAME}%{REQUEST_URI} [R=307,L,NE]', text)
+        self.assertEqual(text.count('SetHandler'), 2)               # b non si apre anche con http
+        text = config.httpd_conf(self.layout, Settings(https_port=8443), [Site('b', https=True)], {'8.4': 9001})
+        self.assertIn('https://%{SERVER_NAME}:8443%{REQUEST_URI}', text)
+        self.assertEqual((Site('b', https=True).url(Settings()), Site('b', https=True).url(Settings(https_port=8443))),
+                         ('https://b.localhost', 'https://b.localhost:8443'))
 
     def test_redis_only_this_pc(self):
         text = config.redis_conf(Settings(redis_port=6479))
