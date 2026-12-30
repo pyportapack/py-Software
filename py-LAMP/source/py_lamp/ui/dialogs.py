@@ -338,7 +338,7 @@ class DeleteSite(QMessageBox):
         self.setDefaultButton(self.first)
         self.setEscapeButton(cancel)
         self.with_db = QCheckBox(tr('Elimina anche il database (si recupera solo dal backup)',
-                                    'Also delete the database (only a backup can bring it back)'), self)
+                                    'Also delete the database (only a backup can bring it back)'))
         if site.databases:
             self.setCheckBox(self.with_db)
 
