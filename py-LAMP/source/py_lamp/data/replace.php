@@ -1,8 +1,9 @@
 <?php
 /* Parte di py-LAMP (GPL v3 o successiva). Sostituisce gli indirizzi in tutto
    un database, dati serializzati di PHP compresi. Legge da stdin un JSON con
-   host, port, user, password, db, pairs [[vecchio, nuovo], ...] e scrive un
-   JSON con celle cambiate, tabelle e avvisi. */
+   host, port, user, password, db, pairs [[vecchio, nuovo], ...] e, per lavorare
+   su alcune righe, only [tabella, condizione]; scrive un JSON con celle
+   cambiate, tabelle, dati serializzati gia' rovinati e avvisi. */
 error_reporting(E_ALL & ~E_DEPRECATED); ini_set('display_errors', 'stderr'); ini_set('memory_limit', '-1');
 
 class Ser {
@@ -68,11 +69,14 @@ $change = function ($v) use (&$change, $map, &$bad) {
     foreach ($map as $a => $b) if (stripos($v, (string)$a) !== false) { $hit = true; break; }
     if (!$hit) return $v;
     if (preg_match('/^[aOsCE]:\d+:/', $v)) {
-        try { return Ser::run($v, $change); } catch (Exception $e) { $bad++; }
+        try { return Ser::run($v, $change); } catch (Exception $e) {
+            $bad++;
+            if (@unserialize($v, ['allowed_classes' => false]) !== false) return $v;    /* PHP li legge: non si rovinano */
+        }
     }
     /* il confine evita di cambiare http://sito.test in http://sito.test.it */
-    foreach ($map as $a => $b)
-        $v = preg_replace_callback('~' . preg_quote($a, '~') . '(?![\w.-]*\w\.?[a-z]|[\w-])~i', function () use ($b) { return $b; }, $v) ?? $v;
+    foreach ($map as $a => $b)          /* chi finisce con / o \ ha gia' il suo confine */
+        $v = preg_replace_callback('~' . preg_quote($a, '~') . (strpbrk(substr($a, -1), '/\\') ? '' : '(?![\w.-]*\w\.?[a-z]|[\w-])') . '~i', function () use ($b) { return $b; }, $v) ?? $v;
     return $v;
 };
 
@@ -84,6 +88,7 @@ $m->set_charset('utf8mb4'); $m->query("SET SESSION sql_mode='', FOREIGN_KEY_CHEC
 $q = function ($n) { return '`' . str_replace('`', '``', $n) . '`'; };
 $cells = 0; $tables = 0; $warn = [];
 foreach ($m->query("SHOW FULL TABLES WHERE Table_type='BASE TABLE'")->fetch_all() as [$table]) {
+    if (!empty($in['only']) && $table !== $in['only'][0]) continue;
     $text = $pk = [];
     foreach ($m->query('SHOW COLUMNS FROM ' . $q($table))->fetch_all(MYSQLI_ASSOC) as $c) {
         if (preg_match('/^(var)?char|text|^json/i', $c['Type']) && stripos($c['Extra'], 'GENERATED') === false) $text[] = $c['Field'];
@@ -93,7 +98,7 @@ foreach ($m->query("SHOW FULL TABLES WHERE Table_type='BASE TABLE'")->fetch_all(
     $where = [];
     foreach ($text as $c) foreach ($from as $a)
         $where[] = $q($c) . " LIKE '%" . $m->real_escape_string(addcslashes($a, '\\%_')) . "%'";
-    $rows = $m->query('SELECT ' . implode(',', array_map($q, array_unique(array_merge($pk, $text)))) . ' FROM ' . $q($table) . ' WHERE ' . implode(' OR ', $where));
+    $rows = $m->query('SELECT ' . implode(',', array_map($q, array_unique(array_merge($pk, $text)))) . ' FROM ' . $q($table) . ' WHERE (' . implode(' OR ', $where) . ')' . (empty($in['only']) ? '' : ' AND ' . $in['only'][1]));
     $done = 0; $m->begin_transaction();
     foreach ($rows as $row) {
         $set = [];

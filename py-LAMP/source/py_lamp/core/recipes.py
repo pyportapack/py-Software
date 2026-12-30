@@ -359,8 +359,9 @@ class Steps:
         self.folder, self.password = sites.folder(site.name), password
         self.data = sites.data_folder(site) if site.data else ''
         self.language = (language or 'en').lower()
-        settings, url = sites.settings, site.url(sites.settings.http_port)
-        self.values = {'title': site.name, 'empty': '', 'admin': settings.admin_user, 'admin_email': settings.admin_email,
+        settings, url = sites.settings, site.url(sites.settings)
+        self.values = {'title': site.name, 'empty': '', 'admin': settings.admin_user,
+                       'admin_email': settings.email_for(site.name),
                        'admin_password': password, 'lang': recipe.language(self.language) or recipe.language('en'),
                        'name': site.name, 'url': url, 'host': url.split('//')[1],
                        'folder': self.folder.replace('\\', '/'), 'data': self.data.replace('\\', '/')}
@@ -626,6 +627,17 @@ def composer_run(sites: Sites, site: Site, command: str, report: Report = quiet)
     run(sites, site, args + ['--no-autoloader', '--no-scripts'], folder, report)
     files.warm(folder, lambda d, t: report(tr('Controllo dei file', 'Checking files'), d, t))
     return run(sites, site, args, folder, report)
+
+
+def migrate(sites: Sites, site: Site, report: Report = quiet) -> list[str]:
+    """Laravel: crea le tabelle che mancano, prima i pacchetti se serve."""
+    if lacks_vendor(sites, site):
+        composer_run(sites, site, 'install', report)
+    if site.databases:
+        report(tr('Avvio del database', 'Starting the database'), 0, 0)
+        sites.servers.start_db(site.engine)
+    return run(sites, site, ['artisan', 'migrate', '--force', '--no-interaction', '--no-ansi'],
+               sites.folder(site.name), report)
 
 
 def _composer(sites: Sites, recipe: Recipe, site: Site, report: Report) -> None:

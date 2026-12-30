@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
-from ..core import archives, downloads, recipes
+from ..core import archives, certs, downloads, recipes
 from ..core.files import Cancelled
 from ..core.layout import is_downloaded
 from ..core.services import ServiceError
@@ -103,6 +103,49 @@ def browse(parent, edit: QLineEdit, what: str, filters: str = '') -> None:
             else QFileDialog.getExistingDirectory(parent, what, edit.text()))
     if path:
         edit.setText(os.path.normpath(path))
+
+
+def name_error(name: str, taken) -> str:
+    if not valid_name(name):
+        return tr('Nel nome solo lettere minuscole, cifre e trattini.',
+                  'The name can only have lowercase letters, digits and hyphens.')
+    return tr('Esiste già un sito con questo nome.', 'A site with this name already exists.') if name in taken else ''
+
+
+class AskName(QDialog):
+    """Il nome nuovo di un sito: per rinominarlo o per la sua copia."""
+
+    def __init__(self, panel, title: str, text: str, ok: str, name: str):
+        super().__init__(panel)
+        self.panel = panel
+        self.setWindowTitle(title)
+        self.setMinimumWidth(420)
+        self.name, self.address, self.note = QLineEdit(name), QLabel(), QLabel()
+        label = QLabel(text)
+        label.setWordWrap(True)
+        self.note.setWordWrap(True)
+        form = QFormLayout()
+        form.addRow(tr('Nome', 'Name'), self.name)
+        form.addRow(tr('Indirizzo', 'Address'), self.address)
+        form.addRow(self.note)
+        box, self.ok = buttons(self, ok)
+        lay = QVBoxLayout(self)
+        lay.addWidget(label)
+        lay.addLayout(form)
+        lay.addWidget(box)
+        self.name.selectAll()
+        self.name.textChanged.connect(self.check)
+        self.check()
+
+    def value(self) -> str:
+        return self.name.text().strip()
+
+    def check(self) -> None:
+        name = self.value()
+        error = name_error(name, self.panel.ops.taken())
+        self.address.setText(f'{name}.localhost' if valid_name(name) else '')
+        self.note.setText(error)
+        self.ok.setEnabled(not error)
 
 
 class NewSite(QDialog):
@@ -215,16 +258,13 @@ class NewSite(QDialog):
             self.name.setText(self._auto)
 
     def check(self) -> None:
-        name, kind = self.name.text(), self.kind.currentData()
+        name, kind = self.name.text().strip(), self.kind.currentData()
         if kind == FROM_FILES and self.sender() is self.path and self.path.text():
             self._suggest(re.sub(r'(?i)(\.tar)?\.(zip|7z|tgz|tar|gz|bz2|xz)$', '', os.path.basename(self.path.text())))
-            name = self.name.text()
-        error = ''
-        if not valid_name(name):
-            error = tr('Nel nome solo lettere minuscole, cifre e trattini.',
-                       'The name can only have lowercase letters, digits and hyphens.')
-        elif name in self.panel.ops.taken():
-            error = tr('Esiste già un sito con questo nome.', 'A site with this name already exists.')
+            name = self.name.text().strip()
+        error = name_error(name, self.panel.ops.taken())
+        if error:
+            pass
         elif kind in self.recipes:
             error = self.recipes[kind].problem(self.php.currentData() or self.panel.settings.php,
                                                self.engine.currentData())
@@ -254,7 +294,7 @@ class NewSite(QDialog):
         return out
 
     def create(self, report) -> Result:
-        ops, kind, name = self.panel.ops, self.kind.currentData(), self.name.text()
+        ops, kind, name = self.panel.ops, self.kind.currentData(), self.name.text().strip()
         php, engine = self.php.currentData(), self.engine.currentData()
         if kind in (EMPTY, EMPTY_DB):
             ops.new_empty(name, kind == EMPTY_DB, php, engine)
@@ -298,12 +338,8 @@ class RestoreSite(QDialog):
         self.check()
 
     def check(self) -> None:
-        name, error = self.name.text(), ''
-        if not valid_name(name):
-            error = tr('Nel nome solo lettere minuscole, cifre e trattini.',
-                       'The name can only have lowercase letters, digits and hyphens.')
-        elif name in self.panel.ops.taken():
-            error = tr('Esiste già un sito con questo nome.', 'A site with this name already exists.')
+        name = self.name.text().strip()
+        error = name_error(name, self.panel.ops.taken())
         self.address.setText(f'http://{name}.localhost' if valid_name(name) else '')
         self.note.setText(error)
         self.ok.setEnabled(not error)
@@ -315,7 +351,7 @@ class RestoreSite(QDialog):
         return out
 
     def create(self, report) -> Result:
-        r = self.panel.ops.import_site(Request(self.path, self.name.text(), php=self.php.currentData(),
+        r = self.panel.ops.import_site(Request(self.path, self.name.text().strip(), php=self.php.currentData(),
                                                engine=self.engine.currentData(), origin='backup'), None, report)
         self.panel.ops.servers.reload_apache()
         return r
@@ -370,8 +406,9 @@ class ImportSites(QDialog):
         self.table = table([tr('Sito', 'Site'), tr('Nome nuovo', 'New name'), tr('Tipo', 'Type'), 'Database', 'PHP'], 0)
         self.table.itemChanged.connect(self.check)
         self.engine = engine_combo(panel, panel.settings.engine)
-        self.note = QLabel(tr('I siti si copiano: nella cartella di origine non cambia nulla.',
-                              'Sites are copied: nothing changes in the source folder.'))
+        self.usual = tr('I siti si copiano: nella cartella di origine non cambia nulla.',
+                        'Sites are copied: nothing changes in the source folder.')
+        self.note = QLabel(self.usual)
         self.note.setWordWrap(True)
         low = QHBoxLayout()
         low.addWidget(QLabel(tr('Metti i database in', 'Put the databases in')))
@@ -403,7 +440,7 @@ class ImportSites(QDialog):
         t.setRowCount(0)
         self.php = []
         if src is None:
-            self.note.setText(tr('Qui non c\'è né Laragon né XAMPP.', 'There is no Laragon or XAMPP here.'))
+            self.usual = tr('Qui non c\'è né Laragon né XAMPP.', 'There is no Laragon or XAMPP here.')
             t.blockSignals(False)
             self.check()
             return
@@ -441,10 +478,10 @@ class ImportSites(QDialog):
                 t.setItem(r, c, cell(''))
             t.setItem(r, 3, cell(db))
         t.blockSignals(False)
-        self.note.setText(tr(f'{src.kind}: {len(src.sites)} siti, {len(src.databases)} database. Si copiano: '
-                             'nella cartella di origine non cambia nulla.',
-                             f'{src.kind}: {len(src.sites)} sites, {len(src.databases)} databases. They are copied: '
-                             'nothing changes in the source folder.'))
+        self.usual = tr(f'{src.kind}: {len(src.sites)} siti, {len(src.databases)} database. Si copiano: '
+                        'nella cartella di origine non cambia nulla.',
+                        f'{src.kind}: {len(src.sites)} sites, {len(src.databases)} databases. They are copied: '
+                        'nothing changes in the source folder.')
         self.check()
 
     def propose(self, s) -> str:
@@ -466,12 +503,11 @@ class ImportSites(QDialog):
             n += 1
             if isinstance(self.table.item(r, 0).data(Qt.ItemDataRole.UserRole), str):
                 continue
-            name = self.table.item(r, 1).text()
-            if not valid_name(name) or name in names:
-                bad = name
+            name = self.table.item(r, 1).text().strip()
+            if not bad and (error := name_error(name, names)):
+                bad = f'"{name}": {error}' if name else error
             names.add(name)
-        if bad:
-            self.note.setText(tr(f'Nome non valido o già usato: {bad}', f'Invalid or already used name: {bad}'))
+        self.note.setText(bad or self.usual)
         self.ok.setEnabled(bool(n) and not bad)
 
     def needs(self) -> list[tuple[str, str]]:
@@ -489,7 +525,7 @@ class ImportSites(QDialog):
             if isinstance(s, str):
                 dbs.append(s)
                 continue
-            sites.append(Request(s.folder, self.table.item(r, 1).text(), s.public,
+            sites.append(Request(s.folder, self.table.item(r, 1).text().strip(), s.public,
                                  self.table.cellWidget(r, 4).currentData(),
                                  self.source.database_of(s), urls=s.urls,
                                  origin=self.source.kind, engine=self.engine.currentData()))
@@ -642,10 +678,10 @@ class Versions(QDialog):
 class Options(QDialog):
     def __init__(self, panel):
         super().__init__(panel)
-        s = panel.settings
+        self.panel, s = panel, panel.settings
         self.setWindowTitle(tr('Opzioni', 'Options'))
-        self.http, self.db = QSpinBox(), QSpinBox()
-        for box, value in ((self.http, s.http_port), (self.db, s.db_port)):
+        self.http, self.https, self.db = QSpinBox(), QSpinBox(), QSpinBox()
+        for box, value in ((self.http, s.http_port), (self.https, s.https_port), (self.db, s.db_port)):
             box.setRange(1, 65535)
             box.setValue(value)
         self.auto = QCheckBox(tr('Avvia i server all\'apertura', 'Start the servers when py-LAMP opens'))
@@ -664,8 +700,16 @@ class Options(QDialog):
         self.ready.setChecked(s.unattended)
         self.site_language = language_combo(s.site_language)
         self.admin, self.email = QLineEdit(s.admin_user), QLineEdit(s.admin_email)
+        self.email.setPlaceholderText(s.admin_user + tr('@<sito>.localhost', '@<site>.localhost'))
+        self.cert, self.cert_button = QLabel(), QPushButton()
+        self.cert.setWordWrap(True)
+        self.cert_button.setAutoDefault(False)
+        self.cert_button.clicked.connect(self.change_trust)
         form = QFormLayout()
         form.addRow(tr('Porta dei siti', 'Web port'), self.http)
+        form.addRow(tr('Porta HTTPS', 'HTTPS port'), self.https)
+        form.addRow(self.cert)
+        form.addRow(self.cert_button)
         form.addRow(tr(f'Porta di {engine_label(s.engine)}', f'{engine_label(s.engine)} port'), self.db)
         form.addRow(self.own)
         form.addRow('Password', self.password)
@@ -691,16 +735,54 @@ class Options(QDialog):
         lay.addLayout(form)
         lay.addWidget(note)
         lay.addWidget(box)
-        for w in (self.http, self.db):
+        self.show_trust()
+        for w in (self.http, self.https, self.db):
             w.valueChanged.connect(self.check)
         self.own.toggled.connect(self.check)
         for w in (self.password, self.admin, self.email):
             w.textChanged.connect(self.check)
 
     def check(self) -> None:
-        self.ok.setEnabled(valid_admin(self.admin.text()) and valid_email(self.email.text())
-                           and self.http.value() != self.db.value()
+        self.ok.setEnabled(valid_admin(self.admin.text())
+                           and (not self.email.text() or valid_email(self.email.text()))
+                           and len({self.http.value(), self.https.value(), self.db.value()}) == 3
                            and (not self.own.isChecked() or valid_password(self.password.text())))
+
+    def show_trust(self) -> None:
+        on = certs.trusted(self.panel.layout_)
+        self.cert.setText(tr('HTTPS: Windows riconosce il certificato di py-LAMP.',
+                             'HTTPS: Windows recognises the py-LAMP certificate.') if on else
+                          tr('HTTPS: il browser avvisa che i siti non sono sicuri, finché Windows non riconosce il '
+                             'certificato di py-LAMP.',
+                             'HTTPS: the browser warns that the sites are not secure, until Windows recognises the '
+                             'py-LAMP certificate.'))
+        self.cert_button.setText(tr('Togli il certificato da Windows...', 'Remove the certificate from Windows...')
+                                 if on else tr('Fai riconoscere il certificato a Windows...',
+                                               'Make Windows recognise the certificate...'))
+
+    def change_trust(self) -> None:
+        layout, on = self.panel.layout_, certs.trusted(self.panel.layout_)
+        if on:
+            text, yes = tr('Togliere da Windows il certificato di py-LAMP? I siti con HTTPS si aprono ancora, ma il '
+                           'browser avvisa che non sono sicuri.\n\nWindows chiede conferma.',
+                           'Remove the py-LAMP certificate from Windows? Sites with HTTPS still open, but the browser '
+                           'warns that they are not secure.\n\nWindows asks for confirmation.'), tr('Togli', 'Remove')
+        else:
+            text, yes = tr('Il certificato di questa suite si aggiunge alle autorità riconosciute dal tuo utente di '
+                           'Windows, senza essere amministratore. Vale solo per gli indirizzi .localhost, cioè per i '
+                           'siti di questo PC: non può essere usato per imitare un sito di Internet.\n\nWindows chiede '
+                           'conferma. Su un altro PC va fatto di nuovo; prima di lasciare un PC non tuo, toglilo da qui.',
+                           'The certificate of this suite is added to the authorities recognised by your Windows user, '
+                           'without administrator rights. It is only valid for .localhost addresses, the sites of this '
+                           'PC: it cannot be used to imitate an Internet site.\n\nWindows asks for confirmation. On '
+                           'another PC it must be done again; before leaving a PC that is not yours, remove it here.'
+                           ), tr('Continua', 'Continue')
+        if ask(self, text, yes):
+            try:
+                (certs.untrust if on else certs.trust)(layout)
+            except (certs.CertError, OSError) as e:
+                self.panel.show_error(e, self)
+            self.show_trust()
 
 
 class Details(QDialog):

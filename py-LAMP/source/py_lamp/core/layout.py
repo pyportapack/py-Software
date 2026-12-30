@@ -30,6 +30,7 @@ class Layout:
         data\<sito>         dati che un programma vuole fuori dal sito (Moodle)
         db\<motore>\<sito>  i database: ogni motore ha la sua cartella
         mailpit, redis      messaggi ricevuti e dati di Redis
+        cert                autorita' e certificati per HTTPS, diversi in ogni suite
         cache               PHP gia' compilato: si puo' cancellare
     """
 
@@ -44,6 +45,8 @@ class Layout:
         self.db = os.path.join(self.user, 'db')
         self.tmp = os.path.join(self.user, 'tmp')
         self.cache = os.path.join(self.user, 'cache')
+        self.cert = os.path.join(self.user, 'cert')
+        self.ca_bundle = os.path.join(self.cert, 'ca-bundle.crt')
         self.settings = os.path.join(self.user, 'py-LAMP.ini')
         self.sites_ini = os.path.join(self.user, 'sites.ini')
         self.apache = os.path.join(self.bin, 'apache')
@@ -100,6 +103,11 @@ class Layout:
                 os.rmdir(folder)        # solo se e' vuota
             except OSError:
                 pass
+
+    def site_tmp(self, name: str) -> str:
+        """Cartella provvisoria di un WordPress: due che si aggiornano insieme
+        non devono usare gli stessi file."""
+        return os.path.join(self.tmp, 'siti', name)
 
     def git_bash(self) -> str:
         """Git Bash di py-Git, il terminale della suite; vuoto se non c'e'."""

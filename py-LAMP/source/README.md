@@ -1,4 +1,4 @@
-# py-LAMP 1.0
+# py-LAMP 1.1
 
 <p align="center"><b>Programmi portatili per Windows 10/11 a 64 bit</b><br>
 <i>Portable programs for 64-bit Windows 10/11</i></p>
@@ -39,7 +39,7 @@ Apache, PHP, MariaDB, MySQL, Redis e Mailpit portatili per la suite
 - Avvia un server web sul PC, anche da una chiavetta USB, senza installare
   nulla e senza essere amministratore. Risponde solo a questo PC (`127.0.0.1`).
 - Ogni sito ha il suo indirizzo, `http://nome.localhost`, senza toccare il file
-  hosts di Windows.
+  hosts di Windows; con una spunta diventa `https://`.
 - **Ogni sito ha la sua versione di PHP e il suo motore SQL**, e versioni
   diverse funzionano insieme. Si cambiano dall'elenco dei siti; se la versione
   non c'è, py-LAMP chiede se installarla.
@@ -55,6 +55,7 @@ Apache, PHP, MariaDB, MySQL, Redis e Mailpit portatili per la suite
   cartella. Ogni programma è un file INI: per aggiungerne uno basta crearne un
   altro in `User\LAMP\recipes`, le istruzioni sono in `LEGGIMI.txt`.
 
+- **Duplica** e **rinomina** un sito: file, dati, database e indirizzo.
 - Fa il **backup di un sito** in uno zip, con i file, i dati e il database, e lo
   ripristina.
 
@@ -82,8 +83,9 @@ successivo: in quel caso py-LAMP lo dice e non cambia nulla.
 1. Avvia `py-LAMP.exe` e premi **Avvia i server**.
 2. **Nuovo sito** oppure **Importa**.
 3. **Apri** mostra il sito nel browser. Il pulsante `⋯` ha la cartella, il
-   terminale, i dati del database, il backup e l'eliminazione; nei siti con un
-   `composer.json` anche `composer install` e `composer update`.
+   terminale, i dati del database, HTTPS, la copia, il nome, il backup e
+   l'eliminazione; nei siti con un `composer.json` anche `composer install` e
+   `composer update`, nei Laravel **Crea le tabelle**.
    Se a un sito manca la cartella `vendor`, al posto di **Apri** c'è **Installa**.
 
 Con la X la finestra si nasconde e i server restano accesi: l'icona vicino
@@ -118,7 +120,12 @@ diversi secondi.
 Chiudi Laragon o XAMPP, indica la cartella e scegli i siti. Per ognuno si
 copiano i file e il database, si adattano gli indirizzi nella copia e si
 confrontano le righe delle tabelle con quelle di partenza. Se un sito non
-riesce, gli altri proseguono.
+riesce, gli altri proseguono. Nei WordPress si correggono anche i percorsi della
+vecchia cartella rimasti nel database.
+
+Un WordPress importato o ripristinato **non si aggiorna da solo**: resta alla
+versione che aveva finché non lo aggiorni tu dalla sua bacheca. Per cambiare
+usa **Aggiornamenti automatici** nel menu `⋯`. I file del sito non cambiano.
 
 ### Siti nuovi già pronti
 
@@ -127,7 +134,8 @@ direttamente il sito, nella lingua scelta. Al primo accesso l'utente è `admin` 
 la password è quella del database. **Apri l'amministrazione**, nel menu `⋯`,
 porta alla pagina di accesso. In **Opzioni** si scelgono i valori di partenza;
 in `User\LAMP\py-LAMP.ini`, sezione `[Options]`, sono `Unattended`, `SiteLanguage`
-(per esempio `it`; vuoto: inglese), `AdminUser` e `AdminEmail`.
+(per esempio `it`; vuoto: inglese), `AdminUser` e `AdminEmail` (vuoto:
+`admin@<sito>.localhost`).
 
 Se qualcosa non riesce, py-LAMP lo dice e il sito resta: si finisce nel browser
 con la procedura del programma.
@@ -155,17 +163,42 @@ vale per i siti creati o importati da quel momento. Per cambiarla a un sito solo
 usa py-HeidiSQL (utente `root`, senza password) e poi scrivila nel file di
 configurazione del sito.
 
+### HTTPS
+
+**Usa HTTPS**, nel menu `⋯`, passa un sito a `https://nome.localhost`: cambiano
+anche gli indirizzi nel sito e chi apre quello con `http://` arriva a quello
+nuovo. Togliendo la spunta torna tutto come prima. La porta è la 443, si cambia
+nelle Opzioni e si apre solo se un sito la usa.
+
+Il browser avvisa che il sito non è sicuro finché Windows non riconosce il
+certificato di py-LAMP: si fa dalle Opzioni, con **Fai riconoscere il certificato
+a Windows**, senza essere amministratore, e con lo stesso pulsante si toglie. Vale
+per l'utente di Windows che lo fa: su un altro PC si ripete, e da un PC non tuo
+toglilo prima di andartene. Il certificato nasce in ogni suite, in
+`User\LAMP\cert`, ed è valido solo per gli indirizzi `.localhost`: non può
+servire a imitare un sito di Internet.
+
+### Duplicare e rinominare
+
+**Duplica** fa una copia indipendente del sito, con un altro nome: l'originale
+non cambia. **Rinomina** cambia l'indirizzo, la cartella, il database e il suo
+utente; se qualcosa non riesce il sito resta com'era. In un sito con più database
+si copia o si rinomina solo il principale. In MediaWiki gli indirizzi scritti
+nelle pagine restano quelli di prima.
+
 ### Backup, ripristino, eliminazione
 
-**Backup sito**, nel menu `⋯`, crea uno zip, di solito in `Documents\LAMP`, con i file (`www`),
+**Backup sito**, nel menu `⋯`, crea uno zip con i file (`www`),
 i dati (`data`), il database (`db`) e le versioni di PHP e SQL. **Ripristina
 sito da backup**, accanto a **Importa**, lo rimette a posto: può avere un altro nome,
 e gli indirizzi si aggiornano. Lo zip contiene anche la configurazione del sito
-con le sue password: non darlo a chi non deve vederle.
+con le sue password: non darlo a chi non deve vederle. La prima volta si propone
+`Documents\LAMP`, poi l'ultima cartella usata.
 
 **Elimina** chiede se fare prima il backup: se il backup non riesce non elimina
 nulla. Poi manda i file e i dati nel Cestino. Il database si elimina solo con
-la sua casella, e si recupera soltanto da un backup.
+la sua casella, e si recupera soltanto da un backup. Se un altro programma sta
+usando la cartella del sito, py-LAMP dice quale e non elimina nulla.
 
 ### Terminale
 
@@ -182,6 +215,7 @@ suite c'è py-NodeJS.
 | `User\LAMP\www\<sito>` | i file dei siti |
 | `User\LAMP\data\<sito>` | i dati che un programma tiene fuori dal sito, come Moodle |
 | `User\LAMP\db\<motore>\<sito>` | i database |
+| `User\LAMP\cert` | i certificati per HTTPS: non darli a nessuno |
 | `User\LAMP\mailpit`, `redis` | i messaggi ricevuti e i dati di Redis |
 | `User\LAMP\cache` | PHP già compilato: si può cancellare a server fermi |
 | `User\LAMP\recipes` | le ricette aggiunte da te per i nuovi siti |
@@ -189,10 +223,12 @@ suite c'è py-NodeJS.
 Un aggiornamento sostituisce solo i file del pacchetto in `Bin\LAMP`: le versioni
 scaricate, i siti e i database restano.
 
-## Limiti della 1.0
+## Limiti della 1.1
 
-- Serve a lavorare sul proprio PC, non a pubblicare siti: niente HTTPS e niente
-  accesso dalla rete.
+- Serve a lavorare sul proprio PC, non a pubblicare siti: niente accesso dalla
+  rete.
+- I siti da compilare (Jekyll, npm...) si importano, ma la compilazione si fa
+  con i loro strumenti.
 - Gli indirizzi `nome.localhost` li riconoscono i browser. Un programma che non
   li conosce può usare `127.0.0.1` con l'intestazione `Host`.
 

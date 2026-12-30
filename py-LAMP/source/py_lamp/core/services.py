@@ -10,7 +10,7 @@ import socket
 import subprocess
 import time
 
-from . import config
+from . import certs, config
 from .database import Client
 from .layout import Layout
 from .settings import Settings, SiteList
@@ -312,7 +312,14 @@ class Servers:
         owner = port_owner(port)
         if owner is not None:
             raise PortBusy(port, owner, 'http')
+        secure = [s.name for s in self.sites if s.https]
+        if secure:
+            self.check_https_port()
+            certs.prepare(self.layout, secure)
         self.start_php()
+        for site in self.sites:
+            if site.kind == 'WordPress':
+                os.makedirs(self.layout.site_tmp(site.name), exist_ok=True)
         config.write_text(os.path.join(self.layout.conf, 'home', 'index.html'),
                           config.home_page(self.settings, self.sites))
         conf = os.path.join(self.layout.conf, 'httpd.conf')
@@ -335,6 +342,15 @@ class Servers:
             while (port_owner(php_port) is None and self._alive(self.php.get(series))
                    and time.monotonic() < end):
                 time.sleep(0.1)
+
+    def check_https_port(self) -> None:
+        """PortBusy se la usa un altro; gia' aperta da questo Apache va bene."""
+        port = self.settings.https_port
+        if self.apache_on and any(s.https for s in self.sites):
+            return
+        owner = port_owner(port)
+        if owner is not None:
+            raise PortBusy(port, owner, 'https')
 
     def stop_php(self) -> None:
         for series in list(self.php):

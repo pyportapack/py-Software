@@ -95,6 +95,30 @@ def processes_in(folder: str) -> list[str]:
     return sorted({os.path.basename(p) for p in paths if os.path.normcase(p).startswith(base)})
 
 
+class _RmProcess(ctypes.Structure):
+    _fields_ = [('pid', wt.DWORD), ('started', wt.FILETIME), ('name', ctypes.c_wchar * 256),
+                ('service', ctypes.c_wchar * 64), ('type', ctypes.c_int), ('status', wt.ULONG),
+                ('session', wt.DWORD), ('restartable', wt.BOOL)]
+
+
+def who_uses(paths: list[str]) -> list[str]:
+    """Nomi dei programmi che tengono aperti dei file (Restart Manager)."""
+    if not paths:
+        return []
+    rm, handle = ctypes.WinDLL('rstrtmgr'), wt.DWORD()
+    if rm.RmStartSession(ctypes.byref(handle), 0, ctypes.create_unicode_buffer(33)):
+        return []
+    try:
+        if rm.RmRegisterResources(handle, len(paths), (wt.LPCWSTR * len(paths))(*paths), 0, None, 0, None):
+            return []
+        need, n, why, found = wt.UINT(), wt.UINT(64), wt.DWORD(), (_RmProcess * 64)()
+        if rm.RmGetList(handle, ctypes.byref(need), ctypes.byref(n), found, ctypes.byref(why)):
+            return []
+        return sorted({os.path.basename(process_path(p.pid)) or p.name for p in found[:n.value]})
+    finally:
+        rm.RmEndSession(handle)
+
+
 def _listeners(family: int):
     """(porta, pid) dei server TCP in ascolto."""
     api = ctypes.WinDLL('iphlpapi').GetExtendedTcpTable

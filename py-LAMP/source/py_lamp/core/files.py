@@ -119,6 +119,42 @@ def make_link(dest: str, rel: str, inside: str) -> bool:
         return False
 
 
+def unlink_inside(folder: str) -> dict[str, str]:
+    """Toglie i collegamenti che restano dentro la cartella, da rifare con
+    make_link dopo averle cambiato nome: portano a un percorso completo."""
+    links = {rel: link_target(folder, rel) for rel, e in list(walk(folder)) if e.is_junction()}
+    links = {rel: inside for rel, inside in links.items() if inside}
+    for rel in links:
+        os.rmdir(os.path.join(folder, rel))
+    return links
+
+
+def locked(folder: str, seconds: float = 8) -> list[str]:
+    """I file della cartella che un altro programma tiene aperti."""
+    import time
+    create = ctypes.WinDLL('kernel32', use_last_error=True)
+    create.CreateFileW.restype = wt.HANDLE
+    create.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p, wt.DWORD, wt.DWORD, wt.HANDLE]
+    create.CloseHandle.argtypes = [wt.HANDLE]
+    out, end = [], time.monotonic() + seconds
+    try:
+        for _, e in walk(folder):
+            if time.monotonic() > end or len(out) >= 20:
+                break
+            if _is_link(e) or e.is_dir():
+                continue
+            # lettura senza condividere il file: riesce solo se nessuno lo usa
+            handle = create.CreateFileW(e.path, 0x80000000, 0, None, 3, 0, None)
+            if handle == wt.HANDLE(-1).value:
+                if ctypes.get_last_error() == 32:
+                    out.append(e.path.removeprefix('\\\\?\\'))
+            else:
+                create.CloseHandle(handle)
+    except OSError:
+        pass
+    return out
+
+
 def warm(folder: str, tick: Tick = nothing) -> None:
     """Legge una volta i file PHP appena scritti: l'antivirus li controlla alla
     prima lettura e cosi' lo fa qui, a piu' file insieme, e non un file alla

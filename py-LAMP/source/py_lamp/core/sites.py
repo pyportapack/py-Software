@@ -1,16 +1,18 @@
 # -*- coding: utf-8 -*-
 # Parte di py-LAMP (GPL v3 o successiva).
-"""Operazioni sui siti: creazione, importazione, indirizzi, eliminazione,
-passaggio dei database a un altro motore. Se una fallisce o si annulla, si
-toglie solo quello che aveva creato lei."""
+"""Operazioni sui siti: creazione, importazione, copia, nome, indirizzi,
+eliminazione, passaggio dei database a un altro motore. Se una fallisce o si
+annulla, si toglie solo quello che aveva creato lei."""
 from __future__ import annotations
 
+import glob
 import html
 import json
 import os
 import re
 import shutil
 import subprocess
+import time
 import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -21,7 +23,7 @@ from .database import Client, DbError, ident, new_tag
 from .services import ServiceError, Servers
 from .settings import Site, free_name, valid_name
 from .versions import clash, engine_label, engines, php_versions
-from .winapi import NO_WINDOW
+from .winapi import NO_WINDOW, processes_in, who_uses
 from ..i18n import tr
 
 REPLACE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'replace.php')
@@ -77,6 +79,7 @@ class Request:
     urls: list[str] = field(default_factory=list)
     origin: str = ''
     engine: str = ''            # motore di arrivo; vuoto: il predefinito
+    twin: Site | None = None    # il sito di py-LAMP di cui e' la copia
 
 
 def base_url(url: str) -> str:
@@ -244,7 +247,8 @@ class Sites:
             skipped = archives.save(part, trees, [(f'db/{db}.sql', p) for db, p in dumps], {
                 'Name': site.name, 'Kind': site.kind, 'Public': site.public, 'Php': site.php, 'Admin': site.admin,
                 'Engine': site.engine if site.databases else '', 'Databases': '|'.join(site.databases),
-                'Url': site.url(self.settings.http_port), 'Folder': self.folder(site.name)},
+                'Url': site.url(self.settings), 'Folder': self.folder(site.name),
+                'Https': 'true' if site.https else ''},
                 lambda d, t: report(tr(f'{site.name}: backup', f'{site.name}: backup'), d, t))
             os.replace(part, path)
         finally:
@@ -286,20 +290,38 @@ class Sites:
                 skipped = archives.restore(self.layout, req.folder, 'www', folder, tick)
                 if archives.restore(self.layout, req.folder, 'data', self.data_folder(site), tick) is not None:
                     site.data, made['extra'] = True, self.data_folder(site)
+                site.https = saved['Https'] == 'true'
             elif os.path.isfile(req.folder):
                 skipped = archives.extract(self.layout, req.folder, folder, tick)
             else:
                 skipped = files.copy_tree(req.folder, folder, tick)
+            twin = req.twin
+            if twin and twin.data and os.path.isdir(self.data_folder(twin)):
+                site.data, made['extra'] = True, self.data_folder(site)
+                files.copy_tree(self.data_folder(twin), self.data_folder(site), tick)
             if skipped:
                 result.warnings.append(tr('Collegamenti non copiati: ', 'Links not copied: ')
                                        + ', '.join(skipped[:5]))
             result.files = files.size(folder)[0]
             kind, public = config.detect(folder)
             site.kind, site.public = saved.get('Kind') or kind, req.public or public
-            site.admin = saved.get('Admin', '')
-            changed = appconfig.fix_server_files(folder, site.public, saved.get('Folder') or req.folder)
-            if changed:
-                result.warnings.append(tr('Adattati nella copia: ', 'Adapted in the copy: ') + ', '.join(changed))
+            site.admin, site.no_update = saved.get('Admin', ''), site.kind == 'WordPress'
+            if twin:
+                site.kind, site.public, site.admin = twin.kind, twin.public, twin.admin
+                site.no_update, site.https = twin.no_update, twin.https
+            was = saved.get('Folder') or req.folder
+            changed = appconfig.fix_server_files(folder, site.public, was, site.kind)
+            fixed, missing = appconfig.fix_auth_files(folder)
+            changed = list(dict.fromkeys(changed + fixed))
+            if changed and not twin:
+                result.warnings.append(tr('Adattati nella copia: ', 'Adapted in the copy: ') + ', '.join(changed[:8]))
+            if missing:
+                result.warnings.append(tr('File delle password (AuthUserFile) non trovato, da correggere in: ',
+                                          'Password file (AuthUserFile) not found, to be fixed in: ')
+                                       + ', '.join(missing[:8]))
+            if site.https:
+                self.servers.check_https_port()
+            self._clear_cache(site)
             cfg = appconfig.read(folder, site.kind)
             old_urls = list(req.urls)
             if req.database or req.sql:
@@ -311,10 +333,17 @@ class Sites:
                                           f'Database "{cfg.name}" not imported.'))
             if site.kind == 'Moodle':
                 self._moodledata(site, folder, made, result, report)
-            self._address(site, folder, old_urls, result, report)
+            self._address(site, folder, old_urls, result, report, [was])
+            if site.no_update and not twin:
+                result.warnings.append(tr(
+                    'WordPress non si aggiorna da solo: si cambia da "Aggiornamenti automatici" nel menu del sito.',
+                    'WordPress does not update by itself: see "Automatic updates" in the site menu.'))
             if site.kind == 'Jekyll' and not site.public or not site.kind:
                 result.warnings.append(tr('Il sito va compilato (Jekyll, npm...) prima di aprirlo.',
-                                          'The site must be built (Jekyll, npm...) before opening it.'))
+                                          'The site must be built (Jekyll, npm...) before opening it.')
+                                       if config.needs_build(folder) else
+                                       tr('Nessuna pagina da mostrare: si vede l\'elenco dei file.',
+                                          'No page to show: the file list appears.'))
             files.warm(folder, lambda d, t: report(tr(f'{req.name}: controllo dei file',
                                                       f'{req.name}: checking files'), d, t))
             self.list.put(site)
@@ -327,10 +356,17 @@ class Sites:
         appconfig.update(self.folder(site.name), site.kind, {'name': db, 'user': user, 'password': password},
                          self.port(site))
         result.warnings.append(tr(
-            f'Database "{cfg.name}" non trovato: creato "{db}", vuoto. Per le tabelle, da "Apri il terminale" '
-            'del sito: php artisan migrate',
-            f'Database "{cfg.name}" not found: "{db}" was created, empty. For the tables, from the site\'s '
-            '"Open a terminal": php artisan migrate'))
+            f'Database "{cfg.name}" non trovato: creato "{db}", vuoto. Le tabelle si creano da "Crea le tabelle" '
+            'nel menu del sito.',
+            f'Database "{cfg.name}" not found: "{db}" was created, empty. Create the tables with "Create the '
+            'tables" in the site menu.'))
+
+    def _clear_cache(self, site: Site) -> None:
+        """Laravel vi scrive percorsi e dati del database; si rifa' da sola."""
+        if site.kind == 'Laravel':
+            for part in ('bootstrap\\cache', 'storage\\framework\\views'):
+                for path in glob.glob(os.path.join(glob.escape(self.folder(site.name)), part, '*.php')):
+                    os.remove(path)
 
     def _import_db(self, site, req, cfg, source_db, made, result, report) -> list[str]:
         report(tr(f'{req.name}: database', f'{req.name}: database'), 0, 0)
@@ -359,18 +395,13 @@ class Sites:
             if os.path.exists(dump):
                 os.remove(dump)
         result.tables, result.rows = len(after), sum(after.values())
+        if site.kind == 'Laravel' and not after:
+            result.warnings.append(tr('Il database è vuoto: le tabelle si creano da "Crea le tabelle" nel menu del sito.',
+                                      'The database is empty: create the tables with "Create the tables" in the site menu.'))
         made['user'] = user
         client.grant(user, password, [db])
         site.databases, site.user = [db], user
-        folder = self.folder(site.name)
-        written = appconfig.update(folder, site.kind, {'name': db, 'user': user, 'password': password},
-                                   self.port(site))
-        if not written and self._has_db_php(site):
-            self._write_db_php(site, password)
-        elif not written:
-            path = self._write_details(site, password)
-            result.warnings.append(tr(f'Dati del database da scrivere a mano nel sito: {path}',
-                                      f'Database details to enter in the site by hand: {path}'))
+        self._write_db(site, password, result)
         if site.kind == 'WordPress' and cfg:
             table = ident(cfg.prefix + 'options')
             try:
@@ -381,6 +412,17 @@ class Sites:
                 result.warnings.append(tr('Tabella delle opzioni di WordPress non trovata.',
                                           'WordPress options table not found.'))
         return []
+
+    def _write_db(self, site: Site, password: str, result: Result) -> None:
+        """Database, utente e password nei file del sito."""
+        written = appconfig.update(self.folder(site.name), site.kind, {
+            'name': site.databases[0], 'user': site.user, 'password': password}, self.port(site))
+        if not written and self._has_db_php(site):
+            self._write_db_php(site, password)
+        elif not written:
+            path = self._write_details(site, password)
+            result.warnings.append(tr(f'Dati del database da scrivere a mano nel sito: {path}',
+                                      f'Database details to enter in the site by hand: {path}'))
 
     def port(self, site: Site) -> int:
         return self.settings.port_of(site.engine or self.settings.engine)
@@ -410,24 +452,73 @@ class Sites:
             result.warnings.append(tr('Cartella dei dati di Moodle non trovata nell\'origine.',
                                       'Moodle data folder not found in the source.'))
 
-    def _address(self, site, folder, old: list[str], result, report) -> None:
-        url = site.url(self.settings.http_port)
+    def _address(self, site, folder, old: list[str], result, report, moved: list[str] = ()) -> None:
+        """Indirizzo del sito nei file e nel database, al posto di quelli in old;
+        moved: le cartelle dov'era prima."""
+        url = site.url(self.settings)
         appconfig.set_url(folder, site.kind, url)
         if site.databases and site.kind in appconfig.FILES and site.kind not in appconfig.NO_REPLACE:
             report(tr(f'{site.name}: indirizzi', f'{site.name}: addresses'), 0, 0)
-            out = self.replace(site, url_pairs(old, url))
-            if out.get('warnings'):
+            uploads, roots = self._wp_paths(site, folder) if site.kind == 'WordPress' else (False, set())
+            pairs = url_pairs(old, url)
+            for was in {*moved, *roots}:
+                pairs += appconfig.path_pairs(was, folder)
+            out = self.replace(site, sorted(pairs, key=lambda x: -len(x[0])))
+            if out['warnings']:
                 result.warnings.append(tr('Celle non aggiornate: ', 'Cells not updated: ') + str(len(out['warnings'])))
-        if site.kind == 'WordPress' and appconfig.is_multisite(folder):
+            if out['bad']:
+                result.warnings.append(tr(
+                    f'{out["bad"]} dati serializzati del database erano già rovinati: PHP non li legge nemmeno '
+                    'nell\'originale.',
+                    f'{out["bad"]} serialized values in the database were already damaged: PHP cannot read them in '
+                    'the original either.'))
+            if uploads:
+                self._wp_uploads(site, folder)
+        if site.kind == 'WordPress' and moved and appconfig.is_multisite(folder):
             result.warnings.append(tr('WordPress multisito: controlla i domini dei singoli siti.',
                                       'WordPress multisite: check the domains of the single sites.'))
 
-    def replace(self, site: Site, pairs: list[list[str]]) -> dict:
-        """Sostituisce gli indirizzi in tutti i database del sito."""
-        total = {'cells': 0, 'warnings': []}
+    def _wp_paths(self, site: Site, folder: str) -> tuple[bool, set[str]]:
+        """(ci sono allegati con il percorso completo, cartelle scritte nel
+        database). Un vecchio WordPress puo' averne di server dov'era prima."""
+        cfg = appconfig.read(folder, site.kind)
+        if not cfg:
+            return False, set()
+        try:
+            client = self.servers.client(site.engine)
+            rows = client.sql(
+                f"SELECT DISTINCT meta_value FROM {ident(cfg.prefix + 'postmeta')} WHERE meta_key = "
+                "'_wp_attached_file' AND (meta_value LIKE '/%' OR meta_value LIKE '_:%') UNION "
+                f"SELECT option_value FROM {ident(cfg.prefix + 'options')} WHERE option_name = 'upload_path'",
+                site.databases[0])
+        except DbError:
+            return False, set()
+        found = [m for r in rows if r for m in [re.match(
+            r'([A-Za-z]:[\\/].+?|/[^/]+/.+?)[\\/]+wp-content[\\/]+uploads(?=[\\/]|$)', r[0].replace('\\\\', '\\'))] if m]
+        return bool(found), {m[1] for m in found}
+
+    def _wp_uploads(self, site: Site, folder: str) -> None:
+        """Gli allegati tornano relativi a uploads, come li scrive WordPress, e la
+        cartella dei caricamenti torna quella predefinita: con il percorso
+        completo si perderebbero cambiando lettera alla chiavetta."""
+        prefix = appconfig.read(folder, site.kind).prefix
+        uploads = os.path.join(folder, 'wp-content', 'uploads')
+        # il resto del percorso puo' avere le barre dell'altro tipo
+        self.replace(site, [[a + slash, ''] for a, _ in appconfig.path_pairs(uploads, 'x')
+                            if '\\\\' not in a for slash in '/\\'], [
+            prefix + 'postmeta', "`meta_key` IN ('_wp_attached_file', '_wp_attachment_metadata')"])
+        client, table = self.servers.client(site.engine), ident(prefix + 'options')
+        for row in client.sql(f"SELECT option_value FROM {table} WHERE option_name = 'upload_path'", site.databases[0]):
+            if row and os.path.normcase(os.path.normpath(row[0].replace('\\\\', '\\'))) == os.path.normcase(uploads):
+                client.sql(f"UPDATE {table} SET option_value = '' WHERE option_name = 'upload_path'", site.databases[0])
+
+    def replace(self, site: Site, pairs: list[list[str]], only: list[str] | None = None) -> dict:
+        """Sostituisce indirizzi e percorsi in tutti i database del sito, oppure
+        solo in alcune righe: only [tabella, condizione]."""
+        total = {'cells': 0, 'bad': 0, 'warnings': []}
         for db in site.databases if pairs else ():
             data = {'host': '127.0.0.1', 'port': self.port(site), 'user': 'root', 'password': '',
-                    'db': db, 'pairs': pairs}
+                    'db': db, 'pairs': pairs, 'only': only}
             r = subprocess.run(self.php_cli() + [REPLACE], input=json.dumps(data).encode(), capture_output=True,
                                creationflags=NO_WINDOW)
             try:
@@ -435,6 +526,7 @@ class Sites:
             except ValueError:
                 raise ServiceError(r.stderr.decode('utf-8', 'replace').strip()[-800:] or 'replace.php') from None
             total['cells'] += out['cells']
+            total['bad'] += out['bad']
             total['warnings'] += out['warnings']
         if site.kind == 'phpBB':
             try:
@@ -464,22 +556,23 @@ class Sites:
         return [os.path.join(have[series], 'php.exe'), '-c', ini]
 
     # --- modifiche -------------------------------------------------------------
-    def change_ports(self, http: int, db: int) -> None:
+    def change_ports(self, http: int, db: int, https: int = 0) -> None:
         """Le porte stanno anche negli indirizzi e nella configurazione dei siti."""
-        old = {s.name: s.url(self.settings.http_port) for s in self.list}
+        old = {s.name: s.url(self.settings) for s in self.list}
         apache, database = self.servers.apache_on, self.servers.db_on
         extras = [n for n in self.servers.extras() if self.servers.extra_on(n)]
-        need = http != self.settings.http_port and any(s.databases for s in self.list)
         self.servers.stop()
         self.settings.http_port, self.settings.db_port = http, db
+        self.settings.https_port = https or self.settings.https_port
         self.settings.save(self.layout.settings)
+        need = any(s.databases and s.url(self.settings) != old[s.name] for s in self.list)
         if need or database:
             self.servers.start_databases()
         for site in self.list:
             folder = self.folder(site.name)
             if site.databases:
                 self._write_port(site)
-            url = site.url(http)
+            url = site.url(self.settings)
             if url != old[site.name]:
                 appconfig.set_url(folder, site.kind, url)
                 if site.databases and self.servers.engine_on(site.engine) \
@@ -509,10 +602,8 @@ class Sites:
         apache = self.servers.apache_on
         folder = self.folder(site.name)
         self.servers.stop_apache(php=False)             # tiene aperti i file del sito
-        # PHP serve anche altri siti: si ferma solo se sta lavorando in questo
-        if files.busy(folder) or site.data and files.busy(self.data_folder(site)):
-            self.servers.drop_php(site.php or self.servers.settings.php)
         try:
+            self._release(site)
             if os.path.isdir(folder) and (not files.recycle(folder) or os.path.isdir(folder)):
                 return False
             if site.data and os.path.isdir(self.data_folder(site)):
@@ -526,10 +617,178 @@ class Sites:
                 if os.path.isfile(self._details_file(site)):
                     os.remove(self._details_file(site))
             self.list.remove(site.name)
+            self._forget(site.name)
         finally:
             if apache:
                 self.servers.start_apache()
         return True
+
+    def _forget(self, name: str) -> None:
+        """Cio' che si rifa' da solo di un sito che non c'e' piu'."""
+        for folder in (self.layout.site_tmp(name), os.path.join(self.layout.cert, 'siti', name)):
+            try:
+                files.remove_tree(folder)
+            except OSError:
+                pass
+
+    def _release(self, site: Site) -> None:
+        """Con Apache fermo le cartelle del sito devono essere libere: se le usa
+        un altro programma si dice quale, senza toccare nulla."""
+        folders = [f for f in (self.folder(site.name), self.data_folder(site) if site.data else '') if f]
+        # PHP serve anche altri siti: si ferma solo se sta lavorando in questo
+        if any(map(files.busy, folders)):
+            self.servers.drop_php(site.php or self.settings.php)
+        for _ in range(4):              # l'antivirus o l'indice di Windows, per un attimo
+            stuck = [f for f in folders if files.busy(f)]
+            if not stuck:
+                return
+            time.sleep(0.4)
+        names = sorted({n for f in stuck for n in who_uses(files.locked(f)) + processes_in(f)})
+        text = tr(f'La cartella "{stuck[0]}" è in uso', f'The folder "{stuck[0]}" is in use')
+        raise ServiceError(text + (tr(' da: ', ' by: ') + ', '.join(names) + '.' if names else tr(
+            ' da un altro programma, forse un terminale o una finestra aperta lì.',
+            ' by another program, maybe a terminal or a window open there.')) + ' ' + tr(
+            'Chiudilo e riprova: non è stato cambiato nulla.', 'Close it and try again: nothing was changed.'))
+
+    def set_no_update(self, site: Site, on: bool) -> None:
+        site.no_update = on
+        self.list.save()
+        self.servers.reload_apache()
+
+    def set_https(self, site: Site, on: bool, report: Report = quiet) -> list[str]:
+        """Passa un sito a https:// o a http://; restituisce gli avvisi."""
+        if site.https == on:
+            return []
+        if on:
+            self.servers.check_https_port()
+        if site.databases:
+            self.servers.start_db(site.engine)
+        folder, result, old = self.folder(site.name), Result(site.name), site.url(self.settings)
+        try:
+            site.https = on
+            self._address(site, folder, [old], result, report)
+            self.list.save()
+        except BaseException:
+            new, site.https = site.url(self.settings), not on
+            self._address(site, folder, [new], Result(site.name), quiet)
+            raise
+        self.servers.reload_apache()
+        return result.warnings
+
+    # --- copia e nome ----------------------------------------------------------
+    def duplicate(self, site: Site, name: str, report: Report = quiet) -> Result:
+        """Una copia indipendente: file, dati, database e impostazioni."""
+        self.check_name(name)
+        client = None
+        if site.databases:
+            self.servers.start_db(site.engine)
+            client = self.servers.client(site.engine)
+        result = self.import_site(Request(
+            self.folder(site.name), name, site.public, site.php, site.databases[0] if site.databases else '',
+            urls=[site.url(self.settings)], origin=site.origin, engine=site.engine, twin=site), client, report)
+        if len(site.databases) > 1:
+            result.warnings.append(tr('Copiato solo il database principale; gli altri: ',
+                                      'Only the main database was copied; the others: ') + ', '.join(site.databases[1:]))
+        self.servers.reload_apache()
+        return result
+
+    def rename(self, site: Site, name: str, report: Report = quiet) -> Result:
+        """Cambia nome a cartelle, database, utente e indirizzo. I database si
+        copiano: quelli vecchi si tolgono solo quando il resto e' riuscito, e
+        fino ad allora ogni errore riporta tutto com'era."""
+        self.check_name(name)
+        if not os.path.isdir(self.folder(site.name)):
+            raise ServiceError(tr('La cartella del sito non c\'è più.', 'The site folder is gone.'))
+        new, result = replace(site, name=name, databases=list(site.databases)), Result(name)
+        old_url, client, made, user, before = site.url(self.settings), None, [], '', {}
+        moved, links, apache = [], {}, self.servers.apache_on
+        if site.databases:
+            self.servers.start_db(site.engine)
+            client = self.servers.client(site.engine)
+        self.servers.stop_apache(php=False)
+        try:
+            self._release(site)
+            if client:
+                password = self.details(site)['password'] or self.settings.site_password()
+                (new.databases[0], user) = self._names(client, name)
+                dump = os.path.join(self.layout.tmp, f'rinomina-{new_tag()}.sql')
+                try:
+                    report(tr(f'Copia di {site.databases[0]}', f'Copying {site.databases[0]}'), 0, 0)
+                    client.dump(site.databases[0], dump)
+                    clean_dump(dump, site.engine)
+                    client.create(new.databases[0])
+                    made.append(new.databases[0])
+                    client.load(new.databases[0], dump)
+                    if client.counts(new.databases[0]) != client.counts(site.databases[0]):
+                        raise ServiceError(tr('Le righe copiate non corrispondono a quelle di origine.',
+                                              'The copied rows do not match the source.'))
+                finally:
+                    if os.path.exists(dump):
+                        os.remove(dump)
+                new.user = user
+                client.grant(user, password, new.databases)
+            report(tr('Cambio il nome', 'Changing the name'), 0, 0)
+            links = files.unlink_inside(self.folder(site.name))
+            for a, b in ((self.folder(site.name), self.folder(name)), (self.data_folder(site), self.data_folder(new))):
+                if os.path.isdir(a):
+                    os.rename(a, b)
+                    moved.append((a, b))
+            folder = self.folder(name)
+            for rel in {*appconfig.server_files(folder, site.public, site.kind), 'db.php'}:
+                if os.path.isfile(os.path.join(folder, rel)):
+                    with open(os.path.join(folder, rel), 'rb') as f:
+                        before[rel] = f.read()
+            for rel, inside in links.items():
+                files.make_link(folder, rel, inside)
+            appconfig.fix_server_files(folder, site.public, self.folder(site.name), site.kind)
+            if site.kind == 'Moodle' and site.data:
+                appconfig.set_moodledata(folder, name)
+            self._clear_cache(new)
+            if client:
+                self._write_db(new, password, result)
+            self._address(new, folder, [old_url], result, report, [self.folder(site.name)])
+            report('', 0, 0)                    # ultimo momento per annullare
+            self.list.sites.pop(site.name)
+            self.list.put(new)
+        except BaseException:
+            self.list.sites.pop(name, None)
+            self.list.put(site)
+            for rel, data in before.items():
+                with open(os.path.join(self.folder(name), rel), 'wb') as f:
+                    f.write(data)
+            if moved:
+                files.unlink_inside(self.folder(name))
+            for a, b in reversed(moved):
+                os.rename(b, a)
+            for rel, inside in links.items():
+                files.make_link(self.folder(site.name), rel, inside)
+            if os.path.isfile(self._details_file(new)):
+                os.remove(self._details_file(new))
+            for db in made:
+                client.drop(db)
+            if user:
+                client.drop_user(user)
+            raise
+        else:
+            self._drop_old(client, site, new, result)
+            self._forget(site.name)
+        finally:
+            if apache:
+                self.servers.start_apache()
+        return result
+
+    def _drop_old(self, client: Client | None, site: Site, new: Site, result: Result) -> None:
+        """Database e utente con il nome di prima, dopo il cambio di nome."""
+        try:
+            if client:
+                client.drop(site.databases[0])
+                if site.user and site.user not in {s.user for s in self.list if s.engine == site.engine}:
+                    client.drop_user(site.user)
+            if os.path.isfile(self._details_file(site)):
+                os.remove(self._details_file(site))
+        except (DbError, OSError) as e:
+            result.warnings.append(tr('Da togliere a mano, con il nome di prima: ',
+                                      'To be removed by hand, with the old name: ') + str(e))
 
     def set_versions(self, site: Site, php: str, engine: str = '', replace: bool = False,
                      report: Report = quiet) -> None:

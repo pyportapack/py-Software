@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import unittest
+from unittest import mock
 
 from py_lamp.core import appconfig, archives, files, recipes
 from py_lamp.core.services import ServiceError, Servers
@@ -53,6 +54,35 @@ class AppConfig(Base):
         appconfig.fix_server_files(os.path.join(self.dir, 's'), '', 'C:\\old')
         self.assertEqual(read(self.dir, 's', '.htaccess'),
                          '# py-LAMP: php_value a 1\n<IfModule mod_php5.c>\nphp_flag b on\n</IfModule>\n')
+
+
+    def test_old_paths(self):
+        old, folder = 'C:\\vecchio\\www\\uno', os.path.join(self.dir, 's')
+        new = folder.replace('\\', '/')
+        touch(folder, 'sotto', '.htaccess', text='AuthUserFile C:/Vecchio/www/uno/sotto/.htpasswd\n')
+        touch(folder, 'vendor', '.htaccess', text='# C:/vecchio/www/uno/x\n')
+        touch(folder, 'wp-config.php', text="<?php\ndefine('X', 'C:\\\\vecchio\\\\www\\\\uno\\\\a');\n$b = 'C:/vecchio/www/unodue';\n")
+        self.assertEqual(sorted(appconfig.fix_server_files(folder, '', old)), [os.path.join('sotto', '.htaccess'), 'wp-config.php'])
+        self.assertEqual(read(folder, 'sotto', '.htaccess'), f'AuthUserFile {new}/sotto/.htpasswd\n')
+        text = read(folder, 'wp-config.php')
+        self.assertIn("'" + folder.replace('\\', '\\\\') + "\\\\a'", text)
+        self.assertIn("'C:/vecchio/www/unodue'", text)              # un'altra cartella
+
+    def test_auth_files(self):
+        folder = os.path.join(self.dir, 's')
+        touch(folder, 'riservata', '.htpasswd')
+        touch(folder, 'riservata', '.htaccess', text='AuthType Basic\nAuthUserFile "/home/tizio/web/riservata/.htpasswd"\n')
+        touch(folder, 'altra', '.htaccess', text='AuthUserFile /home/tizio/segreti/chiavi\n')
+        fixed, missing = appconfig.fix_auth_files(folder)
+        self.assertEqual((fixed, missing), ([os.path.join('riservata', '.htaccess')], [os.path.join('altra', '.htaccess')]))
+        self.assertIn('AuthUserFile "' + os.path.abspath(folder).replace('\\', '/') + '/riservata/.htpasswd"',
+                      read(folder, 'riservata', '.htaccess'))
+        self.assertEqual(appconfig.fix_auth_files(folder), ([], missing))
+
+    def test_path_pairs(self):
+        self.assertEqual(appconfig.path_pairs('/home/x/web/', 'D:\\y'), [['/home/x/web', 'D:/y']])
+        self.assertEqual(appconfig.path_pairs('C:\\a', 'D:\\b'), [['C:/a', 'D:/b'], ['C:\\\\a', 'D:\\\\b'], ['C:\\a', 'D:\\b']])
+        self.assertEqual(appconfig.path_pairs('C:\\a', 'c:/A'), [])
 
 
 class Dump(Base):
@@ -217,6 +247,187 @@ class Operations(Base):
     def test_other_zip(self):
         self.assertEqual(archives.saved(os.path.join(self.source(), 'index.php')), {})
 
+    def test_busy_folder_is_left_alone(self):
+        self.sites.import_site(Request(self.source(), 'uno'))
+        site, folder = self.list.get('uno'), self.sites.folder('uno')
+        with open(os.path.join(folder, 'index.php')), mock.patch.object(files, 'recycle') as recycle:
+            for func in (lambda: self.sites.delete(site, False), lambda: self.sites.rename(site, 'due')):
+                with self.assertRaises(ServiceError) as e:
+                    func()
+                self.assertIn('python', str(e.exception).lower())
+        recycle.assert_not_called()
+        self.assertEqual(os.listdir(folder), ['index.php'])
+        self.assertEqual([s.name for s in self.list], ['uno'])
+
+    def test_wordpress_updates_blocked(self):
+        src = self.source()
+        touch(src, 'wp-config.php', text=AppConfig.SAMPLES['WordPress'])
+        r = self.sites.import_site(Request(src, 'uno'))
+        self.assertTrue(self.list.get('uno').no_update)
+        self.assertEqual(len([w for w in r.warnings if 'WordPress' in w]), 1)
+        self.sites.set_no_update(self.list.get('uno'), False)
+        self.sites.duplicate(self.list.get('uno'), 'due')
+        self.assertFalse(SiteList(self.layout.sites_ini).get('due').no_update)      # come l'originale
+
+    def test_nothing_to_show(self):
+        touch(self.dir, 'src', 'leggimi.txt')
+        plain = self.sites.import_site(Request(os.path.join(self.dir, 'src'), 'uno')).warnings
+        touch(self.dir, 'src', 'package.json')
+        build = self.sites.import_site(Request(os.path.join(self.dir, 'src'), 'due')).warnings
+        self.assertEqual((len(plain), len(build)), (1, 1))
+        self.assertIn('npm', build[0])
+        self.assertNotIn('npm', plain[0])
+
+
+class Database:
+    """Un server finto: database {nome: {tabella: righe}} e utenti."""
+
+    def __init__(self):
+        self.dbs, self.users, self.broken = {'uno': {'t': 3}}, {'root', 'uno'}, ''
+
+    def _check(self, step):
+        if self.broken == step:
+            raise ServiceError(step)
+
+    def sql(self, sql, db=''):
+        return [[x] for x in (self.dbs if sql == 'SHOW DATABASES' else self.users if 'mysql.user' in sql else ())]
+
+    def close_test(self):
+        pass
+
+    def databases(self):
+        return list(self.dbs)
+
+    def counts(self, db):
+        return dict(self.dbs[db])
+
+    def dump(self, db, path):
+        self._check('dump')
+        with open(path, 'w') as f:
+            json.dump(self.dbs[db], f)
+
+    def create(self, db):
+        self._check('create')
+        self.dbs[db] = {}
+
+    def load(self, db, path):
+        with open(path) as f:
+            self.dbs[db] = json.load(f)
+        if self.broken == 'load':
+            self.dbs[db] = {'t': 1}         # righe perse
+
+    def grant(self, user, password, dbs):
+        self.users.add(user)
+        self._check('grant')
+
+    def drop(self, db):
+        self.dbs.pop(db, None)
+
+    def drop_user(self, user):
+        self.users.discard(user)
+
+
+class Rename(Base):
+    """Un Laravel con database, dati, configurazione e un collegamento interno."""
+
+    def setUp(self):
+        super().setUp()
+        self.layout.create()
+        self.list = SiteList(self.layout.sites_ini)
+        servers = Servers(self.layout, Settings(), self.list)
+        self.db, self.sites = Database(), Sites(servers)
+        servers.start_db, servers.client = lambda engine: None, lambda engine: self.db
+        self.site = Site('uno', public='public', kind='Laravel', engine='mariadb-11.8', databases=['uno'], user='uno',
+                         data=True)
+        self.list.put(self.site)
+        f = self.folder = self.sites.folder('uno')
+        touch(f, '.env', text='APP_URL=http://uno.localhost\nDB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_DATABASE=uno\n'
+                              'DB_USERNAME=uno\nDB_PASSWORD=segreta\nLOG=' + f.replace('\\', '/') + '/x.log\n')
+        touch(f, 'bootstrap', 'cache', 'config.php')
+        touch(f, 'storage', 'a.txt', text='ciao')
+        files.make_link(f, 'public\\storage', 'storage')
+        touch(self.sites.data_folder(self.site), 'd.txt')
+        self.addCleanup(self._links)
+
+    def _links(self):
+        for name in ('uno', 'due'):
+            link = os.path.join(self.sites.folder(name), 'public', 'storage')
+            if os.path.isjunction(link):
+                os.rmdir(link)
+
+    def state(self):
+        return (dict(self.db.dbs), set(self.db.users), read(self.folder, '.env'), sorted(os.listdir(self.layout.sites)),
+                sorted(os.listdir(self.layout.data)), os.listdir(self.layout.tmp),
+                read(self.folder, 'public', 'storage', 'a.txt'), SiteList(self.layout.sites_ini).sites)
+
+    def test_rename(self):
+        self.assertEqual(self.sites.rename(self.site, 'due').warnings, [])
+        new = self.sites.folder('due')
+        self.assertFalse(os.path.exists(self.folder))
+        self.assertEqual((self.db.dbs, self.db.users), ({'due': {'t': 3}}, {'root', 'due'}))
+        text = read(new, '.env')
+        self.assertNotIn('uno', text)
+        self.assertIn('DB_PASSWORD=segreta', text)
+        self.assertIn('/due/x.log', text)
+        self.assertEqual(os.listdir(os.path.join(new, 'bootstrap', 'cache')), [])
+        self.assertEqual(read(new, 'public', 'storage', 'a.txt'), 'ciao')
+        self.assertEqual((os.listdir(self.layout.data), os.listdir(self.layout.tmp)), (['due'], []))
+        saved = SiteList(self.layout.sites_ini)
+        self.assertIsNone(saved.get('uno'))
+        self.assertEqual((saved.get('due').databases, saved.get('due').user, saved.get('due').public), (['due'], 'due', 'public'))
+
+    def test_failure_puts_everything_back(self):
+        before = self.state()
+        for step in ('dump', 'create', 'load', 'grant'):
+            with self.subTest(step):
+                self.db.broken = step
+                with self.assertRaises(ServiceError):
+                    self.sites.rename(self.site, 'due')
+                self.assertEqual(self.state(), before)
+        self.db.broken = ''
+        with mock.patch.object(self.sites, '_address', side_effect=OSError('disco')), self.assertRaises(OSError):
+            self.sites.rename(self.site, 'due')
+        self.assertEqual(self.state(), before)
+
+    def test_cancel_at_every_step(self):
+        before, n, done = self.state(), 0, False
+        while not done:
+            n, calls = n + 1, 0
+
+            def report(*_):
+                nonlocal calls
+                calls += 1
+                if calls == n:
+                    raise files.Cancelled()
+            try:
+                self.sites.rename(self.site, 'due', report)
+                done = True
+            except files.Cancelled:
+                self.assertEqual(self.state(), before)
+        self.assertGreater(n, 3)
+        self.assertEqual(os.listdir(self.layout.sites), ['due'])
+
+    def test_name_taken(self):
+        before = self.state()
+        for name in ('uno', 'Due', ''):
+            with self.assertRaises((ServiceError, ValueError)):
+                self.sites.rename(self.site, name)
+        self.assertEqual(self.state(), before)
+
+    def test_duplicate(self):
+        before = self.state()
+        r = self.sites.duplicate(self.site, 'due')
+        self.assertEqual((r.ok, r.warnings), (True, []))
+        self.assertEqual((read(self.folder, '.env'), self.db.dbs['uno'], self.db.dbs['due']), (before[2], {'t': 3}, {'t': 3}))
+        new, copy = self.sites.folder('due'), self.list.get('due')
+        self.assertNotIn('uno', read(new, '.env'))
+        self.assertEqual((copy.kind, copy.public, copy.data, copy.engine), ('Laravel', 'public', True, 'mariadb-11.8'))
+        self.assertTrue(os.path.isfile(os.path.join(self.sites.data_folder(copy), 'd.txt')))
+        self.assertEqual(files.link_target(new, 'public\\storage'), 'storage')
+        self.site.databases.append('altro')
+        self.assertEqual(len(self.sites.duplicate(self.site, 'tre').warnings), 1)
+        os.rmdir(os.path.join(self.sites.folder('tre'), 'public', 'storage'))
+
 
 class FakeClient:
     """Risponde solo agli elenchi di database e utenti."""
@@ -309,6 +520,17 @@ class Replace(unittest.TestCase):
         out = json.loads(r.stdout)
         self.assertEqual(out['out'], values('http://sito-lungo.localhost:8080'))
         self.assertEqual(out['bad'], 1)                         # quello con la lunghezza sbagliata
+
+
+    @unittest.skipUnless(PHP, 'PYLAMP_PHP non indicato')
+    def test_folders(self):
+        pairs = appconfig.path_pairs('C:\\vecchio\\uno', 'D:\\nuovo\\due') + [['C:/zeta/', '']]
+        data = {'pairs': pairs, 'test': ['C:/vecchio/uno/a.jpg', 's:20:"C:\\vecchio\\uno\\a.jpg";', 'C:/vecchio/unodue/a',
+                                         '{"a":"C:\\\\vecchio\\\\uno\\\\b"}', 'C:/zeta/2024/x.jpg']}
+        r = subprocess.run([PHP, '-n', REPLACE], input=json.dumps(data).encode(), capture_output=True)
+        self.assertEqual(json.loads(r.stdout)['out'], [
+            'D:/nuovo/due/a.jpg', 's:18:"D:\\nuovo\\due\\a.jpg";', 'C:/vecchio/unodue/a',
+            '{"a":"D:\\\\nuovo\\\\due\\\\b"}', '2024/x.jpg'])
 
 
 if __name__ == '__main__':
