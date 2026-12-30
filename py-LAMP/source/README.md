@@ -1,4 +1,4 @@
-# py-LAMP 1.0b2
+# py-LAMP 1.0
 
 <p align="center"><b>Programmi portatili per Windows 10/11 a 64 bit</b><br>
 <i>Portable programs for 64-bit Windows 10/11</i></p>
@@ -30,8 +30,6 @@ menu, gathers and starts them; py-MultiPack starts several side-by-side suites t
 
 ---
 
-> **Versione beta.** Provala, ma tieni una copia dei siti e dei database importanti.
-
 *Portable Apache, PHP, MariaDB, MySQL, Redis and Mailpit for the py-PortaPack suite.*
 Apache, PHP, MariaDB, MySQL, Redis e Mailpit portatili per la suite
 [py-PortaPack](https://pyportapack.github.io/). · [English version](README.en.md)
@@ -50,11 +48,15 @@ Apache, PHP, MariaDB, MySQL, Redis e Mailpit portatili per la suite
 - **Redis** e **opcache** sono già pronti, per i siti che hanno bisogno di
   velocità.
 - Importa i siti da **Laragon 6**, **Laragon 8** e **XAMPP** copiandoli: nella
-  cartella di origine non cambia nulla.
-- Crea siti nuovi: vuoti, vuoti con database, WordPress, Joomla, Moodle, e107,
-  Laravel, oppure da un archivio (zip, tgz, 7z) o da una
+  cartella di origine non cambia nulla. Un sito Laravel per MySQL o MariaDB che
+  arriva senza il suo database ne riceve uno nuovo, già scritto nel `.env`.
+- Crea siti nuovi **già pronti all'uso**: WordPress, Joomla, Moodle, e107, phpBB,
+  MediaWiki e Laravel; oppure vuoti, vuoti con database, da un archivio (zip, tgz, 7z) o da una
   cartella. Ogni programma è un file INI: per aggiungerne uno basta crearne un
   altro in `User\LAMP\recipes`, le istruzioni sono in `LEGGIMI.txt`.
+
+- Fa il **backup di un sito** in uno zip, con i file, i dati e il database, e lo
+  ripristina.
 
 py-LAMP gestisce i server e i siti. Editor, Git, client per i database e
 trasferimento dei file sono compito degli altri programmi della suite, per
@@ -80,7 +82,9 @@ successivo: in quel caso py-LAMP lo dice e non cambia nulla.
 1. Avvia `py-LAMP.exe` e premi **Avvia i server**.
 2. **Nuovo sito** oppure **Importa**.
 3. **Apri** mostra il sito nel browser. Il pulsante `⋯` ha la cartella, il
-   terminale, i dati del database e l'eliminazione.
+   terminale, i dati del database, il backup e l'eliminazione; nei siti con un
+   `composer.json` anche `composer install` e `composer update`.
+   Se a un sito manca la cartella `vendor`, al posto di **Apri** c'è **Installa**.
 
 Con la X la finestra si nasconde e i server restano accesi: l'icona vicino
 all'orologio li ferma ed esce. Prima di togliere la chiavetta usa **Esci**.
@@ -116,6 +120,53 @@ copiano i file e il database, si adattano gli indirizzi nella copia e si
 confrontano le righe delle tabelle con quelle di partenza. Se un sito non
 riesce, gli altri proseguono.
 
+### Siti nuovi già pronti
+
+Con **Crea già pronto all'uso** py-LAMP fa anche la procedura iniziale: si apre
+direttamente il sito, nella lingua scelta. Al primo accesso l'utente è `admin` e
+la password è quella del database. **Apri l'amministrazione**, nel menu `⋯`,
+porta alla pagina di accesso. In **Opzioni** si scelgono i valori di partenza;
+in `User\LAMP\py-LAMP.ini`, sezione `[Options]`, sono `Unattended`, `SiteLanguage`
+(per esempio `it`; vuoto: inglese), `AdminUser` e `AdminEmail`.
+
+Se qualcosa non riesce, py-LAMP lo dice e il sito resta: si finisce nel browser
+con la procedura del programma.
+
+- **Moodle**: oltre all'ultima LTS ci sono la 4.5 LTS, la 4.1 LTS e la 4.0.5, i
+  passaggi per aggiornare un sito vecchio. **Laravel**: l'ultima, la 12 e la 10.
+  Se servono, py-LAMP propone un altro PHP. Moodle 4.0.5 e 4.1 e Laravel 10 non
+  ricevono più correzioni: solo per prove su questo PC.
+- **phpBB** in italiano: scarica la traduzione da phpbb.com e mettila, senza
+  estrarla, in `User\LAMP\recipes` con il nome `phpbb-it.zip`. Altrimenti il
+  forum è in inglese.
+- Joomla, Moodle, MediaWiki e i programmi scaricati con Composer sono i più lenti:
+  la creazione può richiedere diversi minuti.
+
+### Database e password
+
+Il database di un sito ha il nome del sito, e c'è un utente con lo stesso nome
+che può fare tutto, ma solo su quel database. Vale anche per i siti importati:
+nella copia il nome, l'utente e la password si aggiornano. Se il nome è già
+preso diventa `nome-1`; il nome di un utente si ferma a 32 caratteri.
+
+La password predefinita è `1Pa$$w0rd`, uguale per tutti i siti: i database
+rispondono solo a questo PC. In **Opzioni** se ne può scegliere un'altra, che
+vale per i siti creati o importati da quel momento. Per cambiarla a un sito solo
+usa py-HeidiSQL (utente `root`, senza password) e poi scrivila nel file di
+configurazione del sito.
+
+### Backup, ripristino, eliminazione
+
+**Backup sito**, nel menu `⋯`, crea uno zip, di solito in `Documents\LAMP`, con i file (`www`),
+i dati (`data`), il database (`db`) e le versioni di PHP e SQL. **Ripristina
+sito da backup**, accanto a **Importa**, lo rimette a posto: può avere un altro nome,
+e gli indirizzi si aggiornano. Lo zip contiene anche la configurazione del sito
+con le sue password: non darlo a chi non deve vederle.
+
+**Elimina** chiede se fare prima il backup: se il backup non riesce non elimina
+nulla. Poi manda i file e i dati nel Cestino. Il database si elimina solo con
+la sua casella, e si recupera soltanto da un backup.
+
 ### Terminale
 
 **Apri il terminale** apre Git Bash di py-Git nella cartella del sito, con il
@@ -138,7 +189,7 @@ suite c'è py-NodeJS.
 Un aggiornamento sostituisce solo i file del pacchetto in `Bin\LAMP`: le versioni
 scaricate, i siti e i database restano.
 
-## Limiti della 1.0b2
+## Limiti della 1.0
 
 - Serve a lavorare sul proprio PC, non a pubblicare siti: niente HTTPS e niente
   accesso dalla rete.

@@ -1,0 +1,33 @@
+installer:
+    admin:
+        name: {yaml:admin}
+        password: {yaml:admin_password}
+        email: {yaml:admin_email}
+    board:
+        lang: {lang}
+        name: {yaml:title}
+        description: {yaml:title}
+    database:
+        dbms: mysqli
+        dbhost: {db_host}
+        dbport: {db_port}
+        dbuser: {yaml:db_user}
+        dbpasswd: {yaml:db_password}
+        dbname: {yaml:db}
+        table_prefix: phpbb_
+    email:
+        enabled: true
+        smtp_delivery: ~
+        smtp_host: ~
+        smtp_port: ~
+        smtp_auth: ~
+        smtp_user: ~
+        smtp_pass: ~
+    server:
+        cookie_secure: false
+        server_protocol: http://
+        force_server_vars: false
+        server_name: {yaml:host}
+        server_port: 80
+        script_path: /
+    extensions: ['phpbb/viglink']

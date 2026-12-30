@@ -48,6 +48,7 @@ class Servers:
         self.db: dict[str, subprocess.Popen] = {}       # motore -> processo
         self.php: dict[str, subprocess.Popen] = {}
         self.php_ports: dict[str, int] = {}
+        self._php_with: dict[str, tuple] = {}           # serie -> impostazioni con cui e' partito
         self.extra: dict[str, subprocess.Popen] = {}    # 'mail' e 'redis', facoltativi
         self._db_at: dict[str, tuple[str, int]] = {}    # motore -> (cartella, porta)
         self._job: Job | None = None
@@ -252,14 +253,22 @@ class Servers:
         return {self.settings.php} | {s.php for s in self.sites if s.php}
 
     def start_php(self) -> None:
+        """Un PHP gia' acceso con le stesse impostazioni resta com'e': puo' essere
+        a meta' di un lavoro lungo, come WordPress che si aggiorna da solo."""
         have = php_versions(self.layout)
-        for series in sorted(self.used_php()):
-            if series not in have or self._alive(self.php.get(series)):
+        wanted = sorted(self.used_php() & set(have))
+        for series in set(self.php) - set(wanted):
+            self.drop_php(series)
+        for series in wanted:
+            text, env = config.php_ini(self.layout, have[series], series, self.settings), self.environment(series)
+            using = (have[series], text, dict(env))
+            if self._alive(self.php.get(series)) and self._php_with.get(series) == using:
                 continue
+            self.drop_php(series)
+            self._php_with[series] = using
             ini = os.path.join(self.layout.conf, f'php-{series}.ini')
-            config.write_text(ini, config.php_ini(self.layout, have[series], series, self.settings))
+            config.write_text(ini, text)
             port = free_port()
-            env = self.environment(series)
             env.update(PHP_FCGI_CHILDREN=str(PHP_CHILDREN), PHP_FCGI_MAX_REQUESTS='0')
             self.php[series] = self._start(
                 [os.path.join(have[series], 'php-cgi.exe'), '-b', f'127.0.0.1:{port}', '-c', ini],
@@ -328,11 +337,15 @@ class Servers:
                 time.sleep(0.1)
 
     def stop_php(self) -> None:
-        for p in self.php.values():
-            self._kill(p)
-        self.php, self.php_ports = {}, {}
+        for series in list(self.php):
+            self.drop_php(series)
 
-    def stop_apache(self) -> None:
+    def drop_php(self, series: str) -> None:
+        self._kill(self.php.pop(series, None))
+        self.php_ports.pop(series, None)
+        self._php_with.pop(series, None)
+
+    def stop_apache(self, php: bool = True) -> None:
         if self.apache_on:
             if not stop_apache(self.apache.pid):
                 self._kill(self.apache)
@@ -341,12 +354,14 @@ class Servers:
             except subprocess.TimeoutExpired:
                 self._kill(self.apache)
         self.apache = None
-        self.stop_php()
+        if php:
+            self.stop_php()
 
     def reload_apache(self) -> None:
-        """Dopo una modifica ai siti o alle impostazioni."""
+        """Dopo una modifica ai siti o alle impostazioni. PHP riparte solo se
+        sono cambiate le sue: vedi start_php."""
         if self.apache_on:
-            self.stop_apache()
+            self.stop_apache(php=False)
             self.start_apache()
 
     @staticmethod

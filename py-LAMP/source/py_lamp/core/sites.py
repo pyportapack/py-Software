@@ -11,12 +11,13 @@ import os
 import re
 import shutil
 import subprocess
+import zipfile
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from . import appconfig, archives, config, files
-from .database import Client, DbError, ident, new_password, text
+from .database import Client, DbError, ident, new_tag
 from .services import ServiceError, Servers
 from .settings import Site, free_name, valid_name
 from .versions import clash, engine_label, engines, php_versions
@@ -24,6 +25,8 @@ from .winapi import NO_WINDOW
 from ..i18n import tr
 
 REPLACE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'replace.php')
+
+DB_PHP = '// Dati del database creati da py-LAMP'
 
 # report(testo, fatto, totale): il pannello mostra l'avanzamento; per annullare
 # solleva files.Cancelled.
@@ -125,20 +128,25 @@ class Sites:
                                   f'A site or folder "{name}" already exists.'))
 
     # --- database --------------------------------------------------------------
-    def _free_db(self, client: Client, wanted: str) -> str:
-        have = {r[0].lower() for r in client.sql('SHOW DATABASES')}
-        name, n = wanted, 2
-        while name.lower() in have:
-            name, n = f'{wanted[:58]}_{n}', n + 1
-        return name
+    def _names(self, client: Client, name: str) -> tuple[str, str]:
+        client.close_test()
+        # Il "test" di MariaDB, se e' vuoto e di nessun sito, lascia il posto.
+        if (name == 'test' and 'test' in client.databases() and not client.counts('test')
+                and not any('test' in s.databases for s in self.list)):
+            client.drop('test')
+        return self._free_names(client, name)
 
-    def _free_user(self, client: Client, wanted: str) -> str:
-        have = {r[0].lower() for r in client.sql('SELECT user FROM mysql.user')}
-        base = re.sub(r'\W', '_', wanted)[:28]
-        name, n = base, 2
-        while name.lower() in have:
-            name, n = f'{base}_{n}', n + 1
-        return name
+    @staticmethod
+    def _free_names(client: Client, name: str) -> tuple[str, str]:
+        """(database, utente) con il nome del sito, uguali tra loro; se e' gia'
+        preso nome-1, nome-2... Solo oltre i 32 caratteri, che sono il massimo
+        di MySQL per gli utenti, quello dell'utente si accorcia."""
+        dbs = {r[0] for r in client.sql('SHOW DATABASES')}
+        users = {r[0] for r in client.sql('SELECT user FROM mysql.user') if r}
+        if len(name) <= 32:
+            both = free_name(name, dbs | users, 32)
+            return both, both
+        return free_name(name, dbs, 64), free_name(name, users, 32)
 
     @contextmanager
     def _undo(self, site: Site):
@@ -163,15 +171,15 @@ class Sites:
                 self.list.remove(site.name)
             raise
 
-    def create_db(self, site: Site, made: dict, wanted: str = '') -> tuple[str, str, str]:
-        """Database e utente vuoti per un sito: (database, utente, password)."""
+    def create_db(self, site: Site, made: dict) -> tuple[str, str, str]:
+        """Database vuoto di un sito, con il suo nome, e utente uguale che puo'
+        tutto ma solo li': (database, utente, password)."""
         engine = site.engine = site.engine or self.settings.engine
         self.servers.start_db(engine)
         client = self.servers.client(engine)
-        db = self._free_db(client, wanted or re.sub(r'\W', '_', site.name))
+        (db, user), password = self._names(client, site.name), self.settings.site_password()
         client.create(db)
         made['dbs'].append(db)
-        user, password = self._free_user(client, db), new_password()
         made['user'] = user
         client.grant(user, password, [db])
         site.databases, site.user = [db], user
@@ -187,12 +195,8 @@ class Sites:
             page = ("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>%s</title></head>\n<body>\n"
                     "<h1>%s</h1>\n<p>PHP <?= PHP_VERSION ?></p>\n") % (html.escape(name), html.escape(name))
             if with_db:
-                db, user, password = self.create_db(site, made)
+                self._write_db_php(site, self.create_db(site, made)[2])
                 # Fuori dalla cartella pubblica del server: .htaccess nega db.php.
-                config.write_text(os.path.join(folder, 'db.php'),
-                                  "<?php\n// Dati del database creati da py-LAMP\nreturn new mysqli('127.0.0.1', "
-                                  f"{appconfig.php_quote(user)}, {appconfig.php_quote(password)}, "
-                                  f"{appconfig.php_quote(db)}, {self.port(site)});\n")
                 config.write_text(os.path.join(folder, '.htaccess'),
                                   '<Files "db.php">\n    Require all denied\n</Files>\n')
                 page += "<?php $db = require 'db.php'; ?>\n<p>Database: <?= $db->server_info ?></p>\n"
@@ -201,10 +205,75 @@ class Sites:
         self.servers.reload_apache()
         return site
 
+    def _write_db_php(self, site: Site, password: str) -> None:
+        """Il collegamento dei siti vuoti con database."""
+        config.write_text(os.path.join(self.folder(site.name), 'db.php'),
+                          f"<?php\n{DB_PHP}\nreturn new mysqli('127.0.0.1', "
+                          f"{appconfig.php_quote(site.user)}, {appconfig.php_quote(password)}, "
+                          f"{appconfig.php_quote(site.databases[0])}, {self.port(site)});\n")
+
+    def _has_db_php(self, site: Site) -> bool:
+        path = os.path.join(self.folder(site.name), 'db.php')
+        if not os.path.isfile(path):
+            return False
+        with open(path, encoding='utf-8', errors='replace') as f:
+            return DB_PHP in f.read(200)
+
+    # --- salvataggio -----------------------------------------------------------
+    def save_site(self, site: Site, path: str, report: Report = quiet) -> list[str]:
+        """Tutto il sito in uno zip: www, data, database e impostazioni. Si
+        ripristina con import_site. Restituisce i collegamenti non salvati."""
+        trees = [('www', self.folder(site.name))]
+        if site.data and os.path.isdir(self.data_folder(site)):
+            trees.append(('data', self.data_folder(site)))
+        for _, folder in trees:
+            if (os.path.abspath(path) + os.sep).lower().startswith(os.path.abspath(folder).lower() + os.sep):
+                raise ServiceError(tr('Il backup va salvato fuori dalle cartelle del sito.',
+                                      'Save the backup outside the site folders.'))
+        if not os.path.isdir(trees[0][1]):
+            raise ServiceError(tr('La cartella del sito non c\'è più.', 'The site folder is gone.'))
+        dumps, part = [], path + '.part'
+        try:
+            if site.databases:
+                report(tr(f'{site.name}: database', f'{site.name}: database'), 0, 0)
+                self.servers.start_db(site.engine)
+                client = self.servers.client(site.engine)
+                for db in site.databases:
+                    dumps.append((db, os.path.join(self.layout.tmp, f'salva-{new_tag()}.sql')))
+                    client.dump(*dumps[-1])
+            skipped = archives.save(part, trees, [(f'db/{db}.sql', p) for db, p in dumps], {
+                'Name': site.name, 'Kind': site.kind, 'Public': site.public, 'Php': site.php, 'Admin': site.admin,
+                'Engine': site.engine if site.databases else '', 'Databases': '|'.join(site.databases),
+                'Url': site.url(self.settings.http_port), 'Folder': self.folder(site.name)},
+                lambda d, t: report(tr(f'{site.name}: backup', f'{site.name}: backup'), d, t))
+            os.replace(part, path)
+        finally:
+            for p in (part, *(p for _, p in dumps)):
+                if os.path.exists(p):
+                    os.remove(p)
+        return skipped
+
     # --- importazione ----------------------------------------------------------
     def import_site(self, req: Request, source_db: Client | None = None, report: Report = quiet) -> Result:
-        """Copia un sito (cartella o archivio) e il suo database, e li adatta."""
+        """Copia un sito (cartella, archivio o sito salvato) e il suo database, e
+        li adatta."""
         self.check_name(req.name)
+        saved = archives.saved(req.folder)
+        sql = os.path.join(self.layout.tmp, f'ripristina-{new_tag()}.sql')
+        try:
+            if saved:
+                req = replace(req, public=saved['Public'], urls=[*req.urls, saved['Url']], database='', sql='')
+                if saved['Databases']:
+                    with zipfile.ZipFile(req.folder) as z, open(sql, 'wb') as out:
+                        with z.open(f"db/{saved['Databases'].split('|')[0]}.sql") as src:
+                            shutil.copyfileobj(src, out, 1 << 20)
+                    req.sql = sql
+            return self._import_site(req, saved, source_db, report)
+        finally:
+            if os.path.exists(sql):
+                os.remove(sql)
+
+    def _import_site(self, req: Request, saved: dict[str, str], source_db: Client | None, report: Report) -> Result:
         result = Result(req.name)
         site = Site(req.name, php=req.php, origin=req.origin, engine=req.engine)
 
@@ -213,7 +282,11 @@ class Sites:
 
         with self._undo(site) as made:
             folder = made['folder'] = self.folder(req.name)
-            if os.path.isfile(req.folder):
+            if saved:
+                skipped = archives.restore(self.layout, req.folder, 'www', folder, tick)
+                if archives.restore(self.layout, req.folder, 'data', self.data_folder(site), tick) is not None:
+                    site.data, made['extra'] = True, self.data_folder(site)
+            elif os.path.isfile(req.folder):
                 skipped = archives.extract(self.layout, req.folder, folder, tick)
             else:
                 skipped = files.copy_tree(req.folder, folder, tick)
@@ -221,15 +294,18 @@ class Sites:
                 result.warnings.append(tr('Collegamenti non copiati: ', 'Links not copied: ')
                                        + ', '.join(skipped[:5]))
             result.files = files.size(folder)[0]
-            site.kind, public = config.detect(folder)
-            site.public = req.public or public
-            changed = appconfig.fix_server_files(folder, site.public, req.folder)
+            kind, public = config.detect(folder)
+            site.kind, site.public = saved.get('Kind') or kind, req.public or public
+            site.admin = saved.get('Admin', '')
+            changed = appconfig.fix_server_files(folder, site.public, saved.get('Folder') or req.folder)
             if changed:
                 result.warnings.append(tr('Adattati nella copia: ', 'Adapted in the copy: ') + ', '.join(changed))
             cfg = appconfig.read(folder, site.kind)
             old_urls = list(req.urls)
             if req.database or req.sql:
                 old_urls += self._import_db(site, req, cfg, source_db, made, result, report)
+            elif cfg and site.kind == 'Laravel':
+                self._laravel_db(site, cfg, made, result)
             elif cfg:
                 result.warnings.append(tr(f'Database "{cfg.name}" non importato.',
                                           f'Database "{cfg.name}" not imported.'))
@@ -244,15 +320,27 @@ class Sites:
             self.list.put(site)
         return result
 
+    def _laravel_db(self, site, cfg, made, result) -> None:
+        """Un Laravel per MySQL o MariaDB arrivato senza il suo database ne riceve
+        uno vuoto, gia' scritto in .env: le tabelle le crea il suo codice."""
+        db, user, password = self.create_db(site, made)
+        appconfig.update(self.folder(site.name), site.kind, {'name': db, 'user': user, 'password': password},
+                         self.port(site))
+        result.warnings.append(tr(
+            f'Database "{cfg.name}" non trovato: creato "{db}", vuoto. Per le tabelle, da "Apri il terminale" '
+            'del sito: php artisan migrate',
+            f'Database "{cfg.name}" not found: "{db}" was created, empty. For the tables, from the site\'s '
+            '"Open a terminal": php artisan migrate'))
+
     def _import_db(self, site, req, cfg, source_db, made, result, report) -> list[str]:
         report(tr(f'{req.name}: database', f'{req.name}: database'), 0, 0)
         engine = site.engine = site.engine or self.settings.engine
         self.servers.start_db(engine)
         client = self.servers.client(engine)
-        db = self._free_db(client, req.database or (cfg.name if cfg else re.sub(r'\W', '_', site.name)))
+        (db, user), password = self._names(client, site.name), self.settings.site_password()
         client.create(db)
         made['dbs'].append(db)
-        dump = os.path.join(self.layout.tmp, 'importa-' + new_password()[:8] + '.sql')
+        dump = os.path.join(self.layout.tmp, 'importa-' + new_tag() + '.sql')
         try:
             if req.database:
                 source_db.dump(req.database, dump)
@@ -271,17 +359,15 @@ class Sites:
             if os.path.exists(dump):
                 os.remove(dump)
         result.tables, result.rows = len(after), sum(after.values())
-        # L'utente del sito se si puo' rifare uguale; root e quelli gia' presi no.
-        have = {r[0].lower() for r in client.sql('SELECT user FROM mysql.user')}
-        user, password = (cfg.user, cfg.password) if cfg else ('', '')
-        if not user or not password or len(user) > 32 or user.lower() == 'root' or user.lower() in have:
-            user, password = self._free_user(client, db), new_password()
         made['user'] = user
         client.grant(user, password, [db])
         site.databases, site.user = [db], user
         folder = self.folder(site.name)
-        if not appconfig.update(folder, site.kind, {'name': db, 'user': user, 'password': password},
-                                self.port(site)):
+        written = appconfig.update(folder, site.kind, {'name': db, 'user': user, 'password': password},
+                                   self.port(site))
+        if not written and self._has_db_php(site):
+            self._write_db_php(site, password)
+        elif not written:
             path = self._write_details(site, password)
             result.warnings.append(tr(f'Dati del database da scrivere a mano nel sito: {path}',
                                       f'Database details to enter in the site by hand: {path}'))
@@ -313,7 +399,9 @@ class Sites:
         site.data = True
         new = self.data_folder(site)
         old = appconfig.set_moodledata(folder, site.name)
-        if old and os.path.isdir(old):
+        if made['extra']:               # gia' ripristinata da un sito salvato
+            pass
+        elif old and os.path.isdir(old):
             if not os.path.exists(new):
                 made['extra'] = new
                 files.copy_tree(old, new, lambda d, t: report('moodledata', d, t))
@@ -325,7 +413,7 @@ class Sites:
     def _address(self, site, folder, old: list[str], result, report) -> None:
         url = site.url(self.settings.http_port)
         appconfig.set_url(folder, site.kind, url)
-        if site.databases and site.kind in ('WordPress', 'Joomla', 'Moodle', 'e107'):
+        if site.databases and site.kind in appconfig.FILES and site.kind not in appconfig.NO_REPLACE:
             report(tr(f'{site.name}: indirizzi', f'{site.name}: addresses'), 0, 0)
             out = self.replace(site, url_pairs(old, url))
             if out.get('warnings'):
@@ -348,7 +436,23 @@ class Sites:
                 raise ServiceError(r.stderr.decode('utf-8', 'replace').strip()[-800:] or 'replace.php') from None
             total['cells'] += out['cells']
             total['warnings'] += out['warnings']
+        if site.kind == 'phpBB':
+            try:
+                self._phpbb_host(site)
+            except DbError as e:        # tabelle diverse: il resto va avanti
+                total['warnings'].append(str(e))
         return total
+
+    def _phpbb_host(self, site: Site) -> None:
+        """Con nome del server e dominio vuoti phpBB usa l'indirizzo con cui lo si
+        apre; le impostazioni stanno anche nella sua cache, che si rifa' da sola."""
+        folder = self.folder(site.name)
+        cfg = appconfig.read(folder, site.kind)
+        if cfg and cfg.name in site.databases:
+            self.servers.client(site.engine).sql(
+                f'UPDATE {ident(cfg.prefix + "config")} SET config_value = \'\' WHERE config_name IN '
+                "('server_name', 'cookie_domain', 'force_server_vars')", cfg.name)
+            files.remove_tree(os.path.join(folder, 'cache', 'production'))
 
     def php_cli(self, series: str = '') -> list[str]:
         have = php_versions(self.layout)
@@ -378,7 +482,8 @@ class Sites:
             url = site.url(http)
             if url != old[site.name]:
                 appconfig.set_url(folder, site.kind, url)
-                if site.databases and self.servers.engine_on(site.engine) and site.kind != 'Laravel':
+                if site.databases and self.servers.engine_on(site.engine) \
+                        and site.kind not in appconfig.NO_REPLACE:
                     self.replace(site, url_pairs([old[site.name]], url))
         if need and not database:
             self.servers.stop_databases()
@@ -402,9 +507,12 @@ class Sites:
         if with_db and site.databases:
             self.servers.start_db(site.engine)          # prima di togliere i file
         apache = self.servers.apache_on
-        self.servers.stop_apache()                      # tiene aperti i file del sito
+        folder = self.folder(site.name)
+        self.servers.stop_apache(php=False)             # tiene aperti i file del sito
+        # PHP serve anche altri siti: si ferma solo se sta lavorando in questo
+        if files.busy(folder) or site.data and files.busy(self.data_folder(site)):
+            self.servers.drop_php(site.php or self.servers.settings.php)
         try:
-            folder = self.folder(site.name)
             if os.path.isdir(folder) and (not files.recycle(folder) or os.path.isdir(folder)):
                 return False
             if site.data and os.path.isdir(self.data_folder(site)):
@@ -469,7 +577,7 @@ class Sites:
         if not password:
             raise ServiceError(tr('Password del database non trovata nei file del sito.',
                                   'Database password not found in the site files.'))
-        tag = new_password()[:8]
+        tag = new_tag()
         dump, saved, made = os.path.join(self.layout.tmp, f'porta-{tag}.sql'), {}, []
         try:
             for i, db in enumerate(busy):       # la copia vecchia si mette da parte
@@ -552,8 +660,8 @@ class Sites:
         engine = engine or self.settings.engine
         self.servers.start_db(engine)
         client = self.servers.client(engine)
-        db = self._free_db(client, name)
-        dump = os.path.join(self.layout.tmp, 'importa-' + new_password()[:8] + '.sql')
+        db = free_name(name, {r[0] for r in client.sql('SHOW DATABASES')}, 64)
+        dump = os.path.join(self.layout.tmp, 'importa-' + new_tag() + '.sql')
         try:
             source_db.dump(name, dump)
             clean_dump(dump, engine)
@@ -576,7 +684,7 @@ class Sites:
         cfg = appconfig.read(self.folder(site.name), site.kind)
         return {'host': '127.0.0.1', 'port': str(self.port(site)), 'database': ', '.join(site.databases),
                 'user': site.user, 'password': cfg.password if cfg and cfg.user == site.user
-                else self._saved_password(site)}
+                else self._saved_password(site), 'admin': site.admin}
 
     def _saved_password(self, site: Site) -> str:
         """Dai file scritti da py-LAMP per i siti senza un file conosciuto."""

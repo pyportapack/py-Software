@@ -17,7 +17,8 @@ from ..core import archives, downloads, recipes
 from ..core.files import Cancelled
 from ..core.layout import is_downloaded
 from ..core.services import ServiceError
-from ..core.settings import clean_name, valid_name
+from ..core.recipes import key
+from ..core.settings import clean_name, free_name, valid_admin, valid_email, valid_name, valid_password
 from ..core.sites import Request, Result
 from ..core.versions import engine_label, engines, php_versions
 from ..importers.database import SourceDatabase, SourceError
@@ -25,6 +26,7 @@ from ..importers.source import open_source
 from ..i18n import tr
 
 EMPTY, EMPTY_DB, FROM_FILES = 'empty', 'empty-db', 'files'
+LANGUAGES = {'': 'English', 'it': 'Italiano', 'fr': 'Français', 'de': 'Deutsch', 'es': 'Español'}
 
 
 def table(headers: list[str], stretch: int = 0) -> QTableWidget:
@@ -86,6 +88,16 @@ def fill(c: QComboBox, rows, value: str) -> None:
     c.setCurrentIndex(c.findData(value))
 
 
+def language_combo(value: str) -> QComboBox:
+    """Lingua dei siti nuovi; resta anche un codice scritto a mano nell'ini."""
+    c = QComboBox()
+    value = '' if value == 'en' else value
+    for code, name in (LANGUAGES if value in LANGUAGES else {**LANGUAGES, value: value}).items():
+        c.addItem(name, code)
+    c.setCurrentIndex(c.findData(value))
+    return c
+
+
 def browse(parent, edit: QLineEdit, what: str, filters: str = '') -> None:
     path = (QFileDialog.getOpenFileName(parent, what, edit.text(), filters)[0] if filters
             else QFileDialog.getExistingDirectory(parent, what, edit.text()))
@@ -108,6 +120,9 @@ class NewSite(QDialog):
         self.name = QLineEdit()
         self.php = php_combo(panel)
         self.engine = engine_combo(panel, panel.settings.engine)
+        self.ready = QCheckBox(tr('Crea già pronto all\'uso', 'Create it ready to use'))
+        self.ready.setChecked(panel.settings.unattended)
+        self.language = language_combo(panel.settings.site_language)
         self.path, self.sql = QLineEdit(), QLineEdit()
         self.address, self.note = QLabel(), QLabel()
         self.note.setWordWrap(True)
@@ -121,6 +136,8 @@ class NewSite(QDialog):
         form.addRow(tr('Database (.sql)', 'Database (.sql)'), self.sql_row)
         form.addRow('PHP', self.php)
         form.addRow('SQL', self.engine)
+        form.addRow(self.ready)
+        form.addRow(tr('Lingua del sito', 'Site language'), self.language)
         form.addRow(self.note)
         box, self.ok = buttons(self, tr('Crea', 'Create'))
         lay = QVBoxLayout(self)
@@ -131,6 +148,7 @@ class NewSite(QDialog):
             lay.addWidget(text)
         lay.addWidget(box)
         self.kind.currentIndexChanged.connect(self._kind)
+        self.ready.toggled.connect(self.check)
         for s in (self.name.textChanged, self.path.textChanged, self.sql.textChanged,
                   self.php.currentIndexChanged, self.engine.currentIndexChanged):
             s.connect(self.check)
@@ -158,8 +176,37 @@ class NewSite(QDialog):
             self.form.setRowVisible(row, kind == FROM_FILES)
         with_db = self.recipes[kind].database if kind in self.recipes else kind != EMPTY
         self.form.setRowVisible(self.engine, with_db)
+        self.form.setRowVisible(self.ready, bool(self._auto_steps()))
+        self._fit()
         self._suggest(kind.lower() if kind in self.recipes else tr('sito', 'site'))
         self.check()
+
+    def _auto_steps(self) -> list:
+        recipe = self.recipes.get(self.kind.currentData())
+        return recipe.unattended if recipe else []
+
+    def _fit(self) -> None:
+        """Se le versioni predefinite non vanno bene per la ricetta sceglie la piu'
+        nuova che va, prima fra quelle installate."""
+        recipe = self.recipes.get(self.kind.currentData())
+        engine = self.panel.settings.engine
+        self.php.setCurrentIndex(0)
+        self.engine.setCurrentIndex(max(0, self.engine.findData(engine)))
+        if not recipe:
+            return
+        layout = self.panel.layout_
+        if not recipe.fits(self.panel.settings.php):
+            have = php_versions(layout)
+            good = [v for v in self.panel.known('php') if recipe.fits(v)]
+            if good:
+                self.php.setCurrentIndex(self.php.findData(max(good, key=lambda v: (v in have, key(v)))))
+        php = self.php.currentData() or self.panel.settings.php
+        if recipe.database and recipe.fits(php) and recipe.problem(php, engine):
+            have = engines(layout)
+            good = [e for e in self.panel.known('sql') if not recipe.problem(php, e)]
+            if good:
+                self.engine.setCurrentIndex(self.engine.findData(max(good, key=lambda e: (
+                    e in have, e.split('-')[0] == engine.split('-')[0], key(e.split('-')[1])))))
 
     def _suggest(self, name: str) -> None:
         """Propone un nome finche' l'utente non ne scrive uno."""
@@ -184,10 +231,19 @@ class NewSite(QDialog):
         elif kind == FROM_FILES and not os.path.exists(self.path.text()):
             error = tr('Scegli l\'archivio o la cartella: si copia, l\'originale non si tocca.',
                        'Choose the archive or the folder: it is copied, the original is left alone.')
+        elif kind == FROM_FILES and archives.saved(self.path.text()):
+            error = tr('È il backup di un sito: usa "Ripristina sito da backup".',
+                       'This is a site backup: use "Restore site from backup".')
         elif kind == FROM_FILES and self.sql.text() and not os.path.isfile(self.sql.text()):
             error = tr('Il file .sql non esiste.', 'The .sql file does not exist.')
         self.address.setText(f'http://{name}.localhost' if valid_name(name) else '')
-        self.note.setText(error)
+        ready = bool(self._auto_steps()) and self.ready.isChecked()
+        self.form.setRowVisible(self.language, ready)
+        s = self.panel.settings
+        self.note.setText(error or (tr(
+            f'Al primo accesso: utente "{s.admin_user}", stessa password del database. Si cambiano nelle Opzioni.',
+            f'First login: user "{s.admin_user}", same password as the database. Change them in the Options.')
+            if ready and self.recipes[kind].makes_admin() else ''))
         self.ok.setEnabled(not error)
 
     def needs(self) -> list[tuple[str, str]]:
@@ -208,7 +264,87 @@ class NewSite(QDialog):
                                         origin='file'), None, report)
             ops.servers.reload_apache()
             return r
-        return recipes.install(ops, self.recipes[kind], name, php, engine, report)
+        return recipes.install(ops, self.recipes[kind], name, php, engine, report,
+                               self.ready.isChecked(), self.language.currentData())
+
+
+class RestoreSite(QDialog):
+    """Un sito dal suo backup, con lo stesso nome o con un altro."""
+
+    def __init__(self, panel, path: str, saved: dict[str, str]):
+        super().__init__(panel)
+        self.panel, self.path = panel, path
+        self.setWindowTitle(tr('Ripristina sito da backup', 'Restore site from backup'))
+        self.setMinimumWidth(480)
+        self.name = QLineEdit(panel.ops.free(clean_name(saved['Name'])))
+        self.php = php_combo(panel, saved['Php'])
+        self.engine = engine_combo(panel, saved['Engine'] or panel.settings.engine)
+        self.address, self.note = QLabel(), QLabel()
+        self.note.setWordWrap(True)
+        form = self.form = QFormLayout()
+        form.addRow('Backup', QLabel(os.path.basename(path)))
+        form.addRow(tr('Sito', 'Site'), QLabel(saved['Name'] + (f" ({saved['Kind']})" if saved['Kind'] else '')))
+        form.addRow(tr('Nome', 'Name'), self.name)
+        form.addRow(tr('Indirizzo', 'Address'), self.address)
+        form.addRow('PHP', self.php)
+        form.addRow('SQL', self.engine)
+        form.setRowVisible(self.engine, bool(saved['Databases']))
+        form.addRow(self.note)
+        box, self.ok = buttons(self, tr('Ripristina', 'Restore'))
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(box)
+        self.name.textChanged.connect(self.check)
+        self.check()
+
+    def check(self) -> None:
+        name, error = self.name.text(), ''
+        if not valid_name(name):
+            error = tr('Nel nome solo lettere minuscole, cifre e trattini.',
+                       'The name can only have lowercase letters, digits and hyphens.')
+        elif name in self.panel.ops.taken():
+            error = tr('Esiste già un sito con questo nome.', 'A site with this name already exists.')
+        self.address.setText(f'http://{name}.localhost' if valid_name(name) else '')
+        self.note.setText(error)
+        self.ok.setEnabled(not error)
+
+    def needs(self) -> list[tuple[str, str]]:
+        out = [('php', self.php.currentData() or self.panel.settings.php)]
+        if self.form.isRowVisible(self.engine):
+            out.append(('sql', self.engine.currentData()))
+        return out
+
+    def create(self, report) -> Result:
+        r = self.panel.ops.import_site(Request(self.path, self.name.text(), php=self.php.currentData(),
+                                               engine=self.engine.currentData(), origin='backup'), None, report)
+        self.panel.ops.servers.reload_apache()
+        return r
+
+
+class DeleteSite(QMessageBox):
+    """Chiede prima il backup; answer: 'backup', 'delete' oppure ''."""
+
+    def __init__(self, parent, site):
+        text = tr(f'Eliminare il sito "{site.name}"? ', f'Delete the site "{site.name}"? ') + (
+            tr('Le cartelle www e data vanno nel Cestino.', 'The www and data folders go to the Recycle Bin.')
+            if site.data else tr('La cartella va nel Cestino.', 'The folder goes to the Recycle Bin.'))
+        super().__init__(QMessageBox.Icon.Question, 'py-LAMP', text + '\n\n' + tr(
+            'Vuoi fare prima il backup del sito?', 'Back up the site first?'),
+            QMessageBox.StandardButton.NoButton, parent)
+        self.first = self.addButton(tr('Backup ed elimina', 'Back up and delete'), QMessageBox.ButtonRole.AcceptRole)
+        self.only = self.addButton(tr('Elimina senza backup', 'Delete without backup'),
+                                   QMessageBox.ButtonRole.DestructiveRole)
+        cancel = self.addButton(tr('Annulla', 'Cancel'), QMessageBox.ButtonRole.RejectRole)
+        self.setDefaultButton(self.first)
+        self.setEscapeButton(cancel)
+        self.with_db = QCheckBox(tr('Elimina anche il database (si recupera solo dal backup)',
+                                    'Also delete the database (only a backup can bring it back)'))
+        if site.databases:
+            self.setCheckBox(self.with_db)
+
+    def answer(self) -> str:
+        self.exec()
+        return {self.first: 'backup', self.only: 'delete'}.get(self.clickedButton(), '')
 
 
 class ImportSites(QDialog):
@@ -271,11 +407,9 @@ class ImportSites(QDialog):
             t.blockSignals(False)
             self.check()
             return
-        have, taken = {d.lower() for d in src.databases}, self.panel.ops.taken()
+        taken = set(self.panel.ops.taken())
         for s in src.sites:
-            name = self.panel.ops.free(s.name)
-            while name in taken:
-                name = self.panel.ops.free(name + '-2')
+            name = free_name(s.name, taken)
             taken.add(name)
             r = t.rowCount()
             t.insertRow(r)
@@ -286,9 +420,14 @@ class ImportSites(QDialog):
             t.setItem(r, 0, i)
             t.setItem(r, 1, cell(name, edit=True))
             t.setItem(r, 2, cell(s.kind or tr('da compilare', 'to be built')))
-            db = s.db.name if s.db else ''
-            t.setItem(r, 3, cell(db if not db or db.lower() in have
-                                 else tr(f'{db} (non trovato)', f'{db} (not found)')))
+            db, found = s.db.name if s.db else '', src.database_of(s)
+            if db and not found:
+                found = (tr(f'{db} (non trovato: nuovo, vuoto)', f'{db} (not found: new, empty)')
+                         if s.kind == 'Laravel' else tr(f'{db} (non trovato)', f'{db} (not found)'))
+            i = cell(found)
+            i.setToolTip(found if found.lower() == db.lower() or found.startswith(db + ' (')
+                         else tr(f'Nel .env è indicato "{db}", che non c\'è', f'.env says "{db}", which is missing'))
+            t.setItem(r, 3, i)
             c = php_combo(self.panel, self.propose(s))
             t.setCellWidget(r, 4, c)
         for db in src.orphan_databases():
@@ -344,7 +483,7 @@ class ImportSites(QDialog):
         return list(dict.fromkeys(out))
 
     def requests(self) -> tuple[list[Request], list[str]]:
-        have, sites, dbs = {d.lower(): d for d in self.source.databases}, [], []
+        sites, dbs = [], []
         for r in self.rows():
             s = self.table.item(r, 0).data(Qt.ItemDataRole.UserRole)
             if isinstance(s, str):
@@ -352,7 +491,7 @@ class ImportSites(QDialog):
                 continue
             sites.append(Request(s.folder, self.table.item(r, 1).text(), s.public,
                                  self.table.cellWidget(r, 4).currentData(),
-                                 have.get(s.db.name.lower(), '') if s.db else '', urls=s.urls,
+                                 self.source.database_of(s), urls=s.urls,
                                  origin=self.source.kind, engine=self.engine.currentData()))
         return sites, dbs
 
@@ -493,8 +632,7 @@ class Versions(QDialog):
         def go(report):
             servers = self.panel.servers
             if o.kind == 'php':
-                servers._kill(servers.php.pop(o.key, None))
-                servers.php_ports.pop(o.key, None)
+                servers.drop_php(o.key)
             else:
                 servers.stop_db(o.key)
             downloads.remove_tree(folder)
@@ -516,14 +654,36 @@ class Options(QDialog):
         for text, data in ((tr('Come Windows', 'Same as Windows'), ''), ('Italiano', 'it'), ('English', 'en')):
             self.lang.addItem(text, data)
         self.lang.setCurrentIndex(max(0, self.lang.findData(s.language)))
+        self.own = QCheckBox(tr('Un\'altra password predefinita per i database', 'Use another default database password'))
+        self.own.setChecked(bool(s.db_password))
+        self.password = QLineEdit(s.db_password)
+        self.password.setMaxLength(64)
+        self.password.setEnabled(self.own.isChecked())
+        self.own.toggled.connect(self.password.setEnabled)
+        self.ready = QCheckBox(tr('Crea i siti già pronti all\'uso', 'Create the sites ready to use'))
+        self.ready.setChecked(s.unattended)
+        self.site_language = language_combo(s.site_language)
+        self.admin, self.email = QLineEdit(s.admin_user), QLineEdit(s.admin_email)
         form = QFormLayout()
         form.addRow(tr('Porta dei siti', 'Web port'), self.http)
         form.addRow(tr(f'Porta di {engine_label(s.engine)}', f'{engine_label(s.engine)} port'), self.db)
+        form.addRow(self.own)
+        form.addRow('Password', self.password)
+        form.addRow(self.ready)
+        form.addRow(tr('Lingua dei siti nuovi', 'New sites language'), self.site_language)
+        form.addRow(tr('Amministratore dei siti', 'Sites administrator'), self.admin)
+        form.addRow(tr('E-mail dell\'amministratore', 'Administrator e-mail'), self.email)
         form.addRow(self.auto)
-        form.addRow(tr('Lingua', 'Language'), self.lang)
+        form.addRow(tr('Lingua di py-LAMP', 'py-LAMP language'), self.lang)
         note = QLabel(tr('Cambiando porta si aggiornano anche gli indirizzi nei siti. '
+                         'La password predefinita vale per i siti creati o importati da ora in poi: '
+                         'niente spazi, virgolette e barre rovesciate. '
+                         'L\'amministratore dei siti nuovi ha la stessa password; nel nome solo minuscole, cifre e _ . '
                          'La lingua cambia alla prossima apertura.',
                          'Changing a port also updates the addresses in the sites. '
+                         'The default password applies to the sites created or imported from now on: '
+                         'no spaces, quotes or backslashes. '
+                         'The administrator of the new sites has the same password; its name can only have lowercase letters, digits and _ . '
                          'The language changes the next time you open py-LAMP.'))
         note.setWordWrap(True)
         box, self.ok = buttons(self, tr('Salva', 'Save'))
@@ -532,7 +692,15 @@ class Options(QDialog):
         lay.addWidget(note)
         lay.addWidget(box)
         for w in (self.http, self.db):
-            w.valueChanged.connect(lambda: self.ok.setEnabled(self.http.value() != self.db.value()))
+            w.valueChanged.connect(self.check)
+        self.own.toggled.connect(self.check)
+        for w in (self.password, self.admin, self.email):
+            w.textChanged.connect(self.check)
+
+    def check(self) -> None:
+        self.ok.setEnabled(valid_admin(self.admin.text()) and valid_email(self.email.text())
+                           and self.http.value() != self.db.value()
+                           and (not self.own.isChecked() or valid_password(self.password.text())))
 
 
 class Details(QDialog):
@@ -558,6 +726,11 @@ class Details(QDialog):
             form.addRow(label, row)
         lay = QVBoxLayout(self)
         lay.addLayout(form)
+        if data.get('admin'):
+            note = QLabel(tr(f'Amministratore del sito: "{data["admin"]}"; la password iniziale è quella del database.',
+                             f'Site administrator: "{data["admin"]}"; the initial password is the database one.'))
+            note.setWordWrap(True)
+            lay.addWidget(note)
         lay.addWidget(buttons(self, tr('Chiudi', 'Close'), False)[0])
 
 

@@ -1,4 +1,4 @@
-# py-LAMP 1.0b2
+# py-LAMP 1.0
 
 > **Beta version.** Try it, but keep a copy of important sites and databases.
 
@@ -18,11 +18,14 @@ Portable Apache, PHP, MariaDB, MySQL, Redis and Mailpit for the
   message is really delivered.
 - **Redis** and **opcache** are ready for sites that need speed.
 - Imports sites from **Laragon 6**, **Laragon 8** and **XAMPP** by copying them:
-  nothing changes in the source folder.
-- Creates new sites: empty, empty with a database, WordPress, Joomla, Moodle,
-  e107, Laravel, or from an archive (zip, tgz, 7z) or a folder.
+  nothing changes in the source folder. A Laravel site for MySQL or MariaDB that
+  comes without its database gets a new one, already set in `.env`.
+- Creates new sites **ready to use**: WordPress, Joomla, Moodle, e107, phpBB,
+  MediaWiki and Laravel; or empty, empty with a database, from an archive (zip, tgz, 7z) or a folder.
   Each program is an INI file: to add one, create another in
   `User\LAMP\recipes`; `LEGGIMI.txt` there (Italian) explains the format.
+
+- **Backs up a site** to a zip with its files, data and database, and restores it.
 
 py-LAMP manages servers and sites. Editor, Git, database client and file
 transfer are left to the other programs of the suite, such as py-VSCodium,
@@ -48,7 +51,9 @@ says so and changes nothing.
 1. Start `py-LAMP.exe` and press **Start the servers**.
 2. **New site** or **Import**.
 3. **Open** shows the site in the browser. The `⋯` button has the folder, the
-   terminal, the database details and deletion.
+   terminal, the database details, backup and deletion; sites with a
+   `composer.json` also get `composer install` and `composer update`.
+   If the `vendor` folder of a site is missing, **Install** replaces **Open**.
 
 Closing the window hides it and the servers keep running: the icon near the
 clock stops them and exits. Use **Exit** before removing the USB stick.
@@ -83,6 +88,53 @@ Close Laragon or XAMPP, choose its folder and pick the sites. For each one the
 files and the database are copied, the addresses are updated in the copy and the
 table rows are compared with the source. If one site fails, the others go on.
 
+### New sites, ready to use
+
+With **Create it ready to use** py-LAMP also goes through the initial setup: the
+site opens straight away, in the language you choose. The first login is user
+`admin` with the database password. **Open the dashboard**, in the `⋯` menu, goes
+to the login page. **Options** has the starting values; in
+`User\LAMP\py-LAMP.ini`, section `[Options]`, they are `Unattended`, `SiteLanguage`
+(for instance `it`; empty: English), `AdminUser` and `AdminEmail`.
+
+If something fails, py-LAMP says so and the site stays: finish in the browser
+with the program's own setup.
+
+- **Moodle**: besides the latest LTS there are 4.5 LTS, 4.1 LTS and 4.0.5, the
+  steps to upgrade an old site. **Laravel**: the latest, 12 and 10. py-LAMP
+  suggests another PHP when needed. Moodle 4.0.5 and 4.1 and Laravel 10 no longer
+  get fixes: only for tests on this PC.
+- **phpBB** in Italian: download the translation from phpbb.com and put it,
+  without extracting it, in `User\LAMP\recipes` as `phpbb-it.zip`. Otherwise the
+  forum is in English.
+- Joomla, Moodle, MediaWiki and the programs downloaded with Composer are the
+  slowest: creating them can take several minutes.
+
+### Databases and passwords
+
+The database of a site has the name of the site, and a user with the same name
+can do anything, but only on that database. The same goes for imported sites:
+name, user and password are updated in the copy. If the name is taken it becomes
+`name-1`; user names stop at 32 characters.
+
+The default password is `1Pa$$w0rd`, the same for all sites: the databases
+only answer to this PC. **Options** lets you choose another one, used for the
+sites created or imported from then on. To change it for a single site use
+py-HeidiSQL (user `root`, no password), then write it in the configuration file
+of the site.
+
+### Backup, restore, delete
+
+**Site backup**, in the `⋯` menu, creates a zip, usually in `Documents\LAMP`, with the files
+(`www`), the data (`data`), the database (`db`) and the PHP and SQL versions. **Restore
+site from backup**, next to **Import**, brings it back: it can have another name, and
+the addresses are updated. The zip also holds the configuration of the site with
+its passwords: do not give it to anyone who should not see them.
+
+**Delete** asks whether to back up first, and deletes nothing if the backup
+fails. Then it moves files and data to the Recycle Bin. The database is deleted only
+if you tick its box, and only a backup can bring it back.
+
 ### Terminal
 
 **Open a terminal** opens Git Bash from py-Git in the site folder, with the
@@ -105,7 +157,7 @@ py-NodeJS.
 An update only replaces the package files in `Bin\LAMP`: downloaded versions,
 sites and databases stay.
 
-## Limits of 1.0b2
+## Limits of 1.0
 
 - It is for working on your own PC, not for publishing sites: no HTTPS and no
   network access.

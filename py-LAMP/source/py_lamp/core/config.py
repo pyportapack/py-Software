@@ -208,6 +208,10 @@ def detect(folder: str) -> tuple[str, str]:
         return 'Moodle', public
     if has('e107_admin') or has('e107_config.php'):
         return 'e107', ''
+    if has('viewtopic.php') and has('ucp.php'):
+        return 'phpBB', ''
+    if has('LocalSettings.php') or (has('api.php') and has('load.php') and has('maintenance')):
+        return 'MediaWiki', ''
     if has('_config.yml') and not has('index.php'):
         return 'Jekyll', '_site' if has('_site') else ''
     if public or has('index.php'):

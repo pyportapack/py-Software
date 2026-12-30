@@ -5,11 +5,11 @@ import os
 import subprocess
 import unittest
 
-from py_lamp.core import appconfig, files
+from py_lamp.core import appconfig, archives, files, recipes
 from py_lamp.core.services import ServiceError, Servers
-from py_lamp.core.settings import Settings, Site, SiteList
+from py_lamp.core.settings import DB_PASSWORD, Settings, Site, SiteList, valid_password
 from py_lamp.core.sites import REPLACE, Missing, Request, Sites, clean_dump, url_pairs
-from py_lamp.importers.source import open_source
+from py_lamp.importers.source import Source as SourceKind, SourceSite, open_source
 
 from .test_core import Base, touch
 
@@ -103,6 +103,19 @@ class Source(Base):
         self.assertEqual(src.sites[0].php, '8.3')
         self.assertEqual(os.path.dirname(src.data), os.path.join(root, 'data'))
 
+    def test_laravel_database(self):
+        L, db = 'Laravel', appconfig.DbConfig
+        def src(dbs, *sites):
+            return SourceKind('Laragon', '', databases=dbs, sites=[SourceSite(f, kind=k, db=d and db(name=d)) for f, k, d in sites])
+        s = src(['App', 'vecchio'], ('x/app', L, 'laravel'))
+        self.assertEqual((s.database_of(s.sites[0]), s.orphan_databases()), ('App', ['vecchio']))
+        s = src(['laravel', 'app'], ('x/app', L, 'laravel'))        # quello scritto vince
+        self.assertEqual((s.database_of(s.sites[0]), s.orphan_databases()), ('laravel', ['app']))
+        s = src(['app'], ('x/app', L, 'laravel'), ('x/altro', L, 'app'))        # e' di un altro
+        self.assertEqual([s.database_of(x) for x in s.sites], ['', 'app'])
+        s = src(['app'], ('x/app', 'WordPress', 'wp'))
+        self.assertEqual(s.database_of(s.sites[0]), '')
+
     def test_xampp(self):
         root = os.path.join(self.dir, 'xampp')
         touch(root, 'apache', 'conf', 'extra', 'httpd-vhosts.conf',
@@ -133,7 +146,7 @@ class Operations(Base):
         r = self.sites.import_site(Request(src, 'uno'))
         self.assertTrue(r.ok)
         self.assertEqual(read(self.sites.folder('uno'), 'index.php'), read(src, 'index.php'))
-        self.assertEqual(self.sites.free('uno'), 'uno-2')
+        self.assertEqual(self.sites.free('uno'), 'uno-1')
         with self.assertRaises(ServiceError):
             self.sites.import_site(Request(src, 'uno'))
         self.assertTrue(os.path.isfile(os.path.join(self.sites.folder('uno'), 'index.php')))
@@ -166,6 +179,113 @@ class Operations(Base):
         self.assertEqual((site.php, site.engine), ('', 'mariadb-11.8'))
         self.sites.set_versions(site, '5.6')
         self.assertEqual(SiteList(self.layout.sites_ini).get('uno').php, '5.6')
+
+    def test_round_trip(self):
+        self.sites.import_site(Request(self.source(), 'uno'))
+        folder = self.sites.folder('uno')
+        touch(folder, 'config.php', text="<?php\n$CFG->dataroot  = dirname(__DIR__, 2) . '/data/uno';\n")
+        touch(folder, 'app', 'a.txt', text='ciao')
+        os.makedirs(os.path.join(folder, 'vuota'))
+        files.make_link(folder, 'collegamento', 'app')
+        site = self.list.get('uno')
+        site.data, site.kind = True, 'Moodle'
+        touch(self.sites.data_folder(site), 'filedir', 'f.bin', text='dati')
+        path = os.path.join(self.dir, 'uno.zip')
+        self.assertEqual(self.sites.save_site(site, path), [])
+        self.assertEqual(sorted(os.listdir(self.layout.tmp)), [])
+        self.assertEqual(archives.saved(path)['Name'], 'uno')
+
+        r = self.sites.import_site(Request(path, 'due'))
+        self.assertEqual(r.warnings, [])
+        new, copy = self.sites.folder('due'), self.list.get('due')
+        self.assertEqual((copy.kind, copy.data), ('Moodle', True))
+        self.assertEqual(read(new, 'collegamento', 'a.txt'), 'ciao')
+        self.assertTrue(os.path.isjunction(os.path.join(new, 'collegamento')))
+        self.assertTrue(os.path.isdir(os.path.join(new, 'vuota')))
+        self.assertIn(". '/data/due'", read(new, 'config.php'))
+        self.assertEqual(read(self.sites.data_folder(copy), 'filedir', 'f.bin'), 'dati')
+        self.assertIn("'/data/uno'", read(folder, 'config.php'))
+        for f in (new, folder):                 # rmtree dei test non toglie le giunzioni
+            os.rmdir(os.path.join(f, 'collegamento'))
+
+    def test_not_inside_the_site(self):
+        self.sites.import_site(Request(self.source(), 'uno'))
+        with self.assertRaises(ServiceError):
+            self.sites.save_site(self.list.get('uno'), os.path.join(self.sites.folder('uno'), 'x.zip'))
+        self.assertEqual(os.listdir(self.sites.folder('uno')), ['index.php'])
+
+    def test_other_zip(self):
+        self.assertEqual(archives.saved(os.path.join(self.source(), 'index.php')), {})
+
+
+class FakeClient:
+    """Risponde solo agli elenchi di database e utenti."""
+
+    def __init__(self, dbs, users):
+        self.dbs, self.users = dbs, users
+
+    def sql(self, sql, db=''):
+        return [[x] for x in (self.dbs if sql == 'SHOW DATABASES' else self.users)]
+
+
+class Names(Base):
+    def free(self, name, dbs=(), users=('root',)):
+        return Sites._free_names(FakeClient(['mysql', *dbs], users), name)
+
+    def test_same_as_site(self):
+        self.assertEqual(self.free('mio-sito-it'), ('mio-sito-it', 'mio-sito-it'))
+
+    def test_taken(self):
+        self.assertEqual(self.free('uno', ['Uno']), ('uno-1', 'uno-1'))
+        self.assertEqual(self.free('uno', ['uno'], ['uno-1']), ('uno-2', 'uno-2'))
+        self.assertEqual(self.free('root'), ('root-1', 'root-1'))
+        self.assertEqual(self.free('mysql'), ('mysql-1', 'mysql-1'))
+
+    def test_long(self):
+        name = 'a' * 63
+        self.assertEqual(self.free(name), (name, 'a' * 32))
+        db, user = self.free(name, [name], ['a' * 32])
+        self.assertEqual((db, user), ('a' * 62 + '-1', 'a' * 30 + '-1'))
+        self.assertEqual(self.free('b' * 32, ['b' * 32]), ('b' * 30 + '-1',) * 2)
+
+
+class Vendor(Base):
+    def test_lacks_vendor(self):
+        sites = Sites(Servers(self.layout, Settings(), SiteList(self.layout.sites_ini)))
+        site, folder = Site('uno'), sites.folder('uno')
+        lacks = lambda: recipes.lacks_vendor(sites, site)
+        self.assertFalse(lacks())
+        touch(os.path.join(folder, 'composer.json'), text='{"require": {"php": ">=8.3", "ext-curl": "*"}}')
+        self.assertFalse(lacks())
+        touch(os.path.join(folder, 'composer.json'), text='{"require": {"php": ">=8.3", "a/b": "*"}}')
+        self.assertTrue(lacks())
+        self.assertFalse(recipes.lacks_vendor(sites, Site('uno', kind='Moodle')))
+        touch(os.path.join(folder, 'vendor', 'autoload.php'))
+        self.assertFalse(lacks())
+        touch(os.path.join(folder, 'composer.json'), text='{"require": {"a/b": "*"}, "config": {"vendor-dir": "lib/v"}}')
+        self.assertTrue(lacks())
+        for broken in ('{rotto', '[]', '{"require": 3, "config": []}'):
+            touch(os.path.join(folder, 'composer.json'), text=broken)
+            self.assertFalse(lacks())
+
+
+class Password(Base):
+    def test_default_and_own(self):
+        path = os.path.join(self.dir, 'x.ini')
+        s = Settings()
+        self.assertEqual(s.site_password(), DB_PASSWORD)
+        s.db_password = 'Al;tra#%(1)s$'
+        s.save(path)
+        self.assertEqual(Settings.load(path).site_password(), 'Al;tra#%(1)s$')
+        self.assertNotIn('Al;tra', repr(s))
+        s.db_password = ''
+        s.save(path)
+        self.assertEqual(Settings.load(path).site_password(), DB_PASSWORD)
+
+    def test_valid(self):
+        self.assertTrue(valid_password(DB_PASSWORD))
+        for bad in ('', 'a b', "a'b", 'a"b', 'a\\b', 'a`b', 'è', 'a' * 65):
+            self.assertFalse(valid_password(bad), bad)
 
 
 class Replace(unittest.TestCase):
