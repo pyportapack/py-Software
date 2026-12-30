@@ -242,7 +242,7 @@ class Sites:
                     dumps.append((db, os.path.join(self.layout.tmp, f'salva-{new_tag()}.sql')))
                     client.dump(*dumps[-1])
             skipped = archives.save(part, trees, [(f'db/{db}.sql', p) for db, p in dumps], {
-                'Name': site.name, 'Kind': site.kind, 'Public': site.public, 'Php': site.php,
+                'Name': site.name, 'Kind': site.kind, 'Public': site.public, 'Php': site.php, 'Admin': site.admin,
                 'Engine': site.engine if site.databases else '', 'Databases': '|'.join(site.databases),
                 'Url': site.url(self.settings.http_port), 'Folder': self.folder(site.name)},
                 lambda d, t: report(tr(f'{site.name}: backup', f'{site.name}: backup'), d, t))
@@ -296,6 +296,7 @@ class Sites:
             result.files = files.size(folder)[0]
             kind, public = config.detect(folder)
             site.kind, site.public = saved.get('Kind') or kind, req.public or public
+            site.admin = saved.get('Admin', '')
             changed = appconfig.fix_server_files(folder, site.public, saved.get('Folder') or req.folder)
             if changed:
                 result.warnings.append(tr('Adattati nella copia: ', 'Adapted in the copy: ') + ', '.join(changed))
@@ -398,7 +399,7 @@ class Sites:
     def _address(self, site, folder, old: list[str], result, report) -> None:
         url = site.url(self.settings.http_port)
         appconfig.set_url(folder, site.kind, url)
-        if site.databases and site.kind in ('WordPress', 'Joomla', 'Moodle', 'e107'):
+        if site.databases and site.kind in appconfig.FILES and site.kind not in appconfig.NO_REPLACE:
             report(tr(f'{site.name}: indirizzi', f'{site.name}: addresses'), 0, 0)
             out = self.replace(site, url_pairs(old, url))
             if out.get('warnings'):
@@ -451,7 +452,8 @@ class Sites:
             url = site.url(http)
             if url != old[site.name]:
                 appconfig.set_url(folder, site.kind, url)
-                if site.databases and self.servers.engine_on(site.engine) and site.kind != 'Laravel':
+                if site.databases and self.servers.engine_on(site.engine) \
+                        and site.kind not in appconfig.NO_REPLACE:
                     self.replace(site, url_pairs([old[site.name]], url))
         if need and not database:
             self.servers.stop_databases()
@@ -649,7 +651,7 @@ class Sites:
         cfg = appconfig.read(self.folder(site.name), site.kind)
         return {'host': '127.0.0.1', 'port': str(self.port(site)), 'database': ', '.join(site.databases),
                 'user': site.user, 'password': cfg.password if cfg and cfg.user == site.user
-                else self._saved_password(site)}
+                else self._saved_password(site), 'admin': site.admin}
 
     def _saved_password(self, site: Site) -> str:
         """Dai file scritti da py-LAMP per i siti senza un file conosciuto."""

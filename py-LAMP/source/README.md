@@ -1,4 +1,4 @@
-# py-LAMP 1.0b4
+# py-LAMP 1.0b5
 
 <p align="center"><b>Programmi portatili per Windows 10/11 a 64 bit</b><br>
 <i>Portable programs for 64-bit Windows 10/11</i></p>
@@ -51,8 +51,8 @@ Apache, PHP, MariaDB, MySQL, Redis e Mailpit portatili per la suite
   velocità.
 - Importa i siti da **Laragon 6**, **Laragon 8** e **XAMPP** copiandoli: nella
   cartella di origine non cambia nulla.
-- Crea siti nuovi: vuoti, vuoti con database, WordPress, Joomla, Moodle, e107,
-  Laravel, oppure da un archivio (zip, tgz, 7z) o da una
+- Crea siti nuovi **già pronti all'uso**: WordPress, Joomla, Moodle, e107, phpBB,
+  MediaWiki e Laravel; oppure vuoti, vuoti con database, da un archivio (zip, tgz, 7z) o da una
   cartella. Ogni programma è un file INI: per aggiungerne uno basta crearne un
   altro in `User\LAMP\recipes`, le istruzioni sono in `LEGGIMI.txt`.
 
@@ -121,6 +121,28 @@ copiano i file e il database, si adattano gli indirizzi nella copia e si
 confrontano le righe delle tabelle con quelle di partenza. Se un sito non
 riesce, gli altri proseguono.
 
+### Siti nuovi già pronti
+
+Con **Crea già pronto all'uso** py-LAMP fa anche la procedura iniziale: si apre
+direttamente il sito, nella lingua scelta. Al primo accesso l'utente è `admin` e
+la password è quella del database. **Apri l'amministrazione**, nel menu `⋯`,
+porta alla pagina di accesso. In **Opzioni** si scelgono i valori di partenza;
+in `User\LAMP\py-LAMP.ini`, sezione `[Options]`, sono `Unattended`, `SiteLanguage`
+(per esempio `it`; vuoto: inglese), `AdminUser` e `AdminEmail`.
+
+Se qualcosa non riesce, py-LAMP lo dice e il sito resta: si finisce nel browser
+con la procedura del programma.
+
+- **Moodle**: oltre all'ultima LTS ci sono la 4.5 LTS, la 4.1 LTS e la 4.0.5, i
+  passaggi per aggiornare un sito vecchio. **Laravel**: l'ultima, la 12 e la 10.
+  Se servono, py-LAMP propone un altro PHP. Moodle 4.0.5 e 4.1 e Laravel 10 non
+  ricevono più correzioni: solo per prove su questo PC.
+- **phpBB** in italiano: scarica la traduzione da phpbb.com e mettila, senza
+  estrarla, in `User\LAMP\recipes` con il nome `phpbb-it.zip`. Altrimenti il
+  forum è in inglese.
+- Joomla, Moodle, MediaWiki e i programmi scaricati con Composer sono i più lenti:
+  la creazione può richiedere diversi minuti.
+
 ### Database e password
 
 Il database di un sito ha il nome del sito, e c'è un utente con lo stesso nome
@@ -168,7 +190,7 @@ suite c'è py-NodeJS.
 Un aggiornamento sostituisce solo i file del pacchetto in `Bin\LAMP`: le versioni
 scaricate, i siti e i database restano.
 
-## Limiti della 1.0b4
+## Limiti della 1.0b5
 
 - Serve a lavorare sul proprio PC, non a pubblicare siti: niente HTTPS e niente
   accesso dalla rete.

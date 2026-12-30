@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import configparser
 import glob
+import html
+import http.client
 import json
 import os
 import re
@@ -15,10 +17,11 @@ import secrets
 import shutil
 import string
 import subprocess
+import urllib.parse
 from dataclasses import dataclass, field
 
 from . import appconfig, archives, config, files
-from .database import new_tag
+from .database import DbError, ident, new_tag
 from .downloads import DownloadError, fetch, get_text
 from .layout import Layout
 from .services import ServiceError
@@ -31,7 +34,9 @@ from ..i18n import tr
 COMPOSER = 'https://getcomposer.org/download/latest-stable/composer.phar'
 # Passi: numero minimo e massimo di argomenti. Per un passo nuovo basta una
 # riga qui e il metodo _nome in Steps.
-STEPS = {'copy': (2, 2), 'template': (2, 2), 'replace': (3, 3), 'env': (3, 3), 'php': (1, 99)}
+STEPS = {'copy': (2, 2), 'template': (2, 2), 'replace': (3, 3), 'env': (3, 3), 'php': (1, 99),
+         'web': (1, 99), 'rows': (1, 1), 'remove': (1, 99), 'unpack': (2, 3), 'joomla_language': (1, 1)}
+JOOMLA_LANGUAGES = 'https://update.joomla.org/language/translationlist_%s.xml'
 RANDOM = string.ascii_letters + string.digits + '!@#%^&*()-_[]<>~+=,.;:/?'
 
 
@@ -62,7 +67,37 @@ class Recipe:
     composer: str = ''
     strip: str = 'auto'
     take: str = ''                  # Folder=: solo questa cartella dell'archivio
+    version: str = ''               # Version=: indirizzo | espressione che trova l'ultima versione
     steps: list[tuple[str, list[str]]] = field(default_factory=list)
+    no_dev: bool = False            # NoDev=: senza i pacchetti per sviluppare il programma
+    insecure: bool = False          # Insecure=: anche se ha falle note (versioni non piu' seguite)
+    unattended: list['Auto'] = field(default_factory=list)
+    clean: str = ''                 # Clean=: file da togliere se l'installazione automatica non riesce
+    languages: dict[str, str] = field(default_factory=dict)
+
+    def language(self, code: str) -> str:
+        """Il nome che il programma da' a una lingua; vuoto se non la prevede.
+        Senza [Languages] vale il codice cosi' com'e'."""
+        code = code or 'en'
+        return self.languages.get(code, '') if self.languages else code
+
+    def makes_admin(self) -> bool:
+        return any(re.search(r'\{(\w+:)?admin\}', t) for t in self.texts())
+
+    def texts(self):
+        """Gli argomenti di [Unattended] e i modelli che usa."""
+        for s in self.unattended:
+            yield from s.args
+            path = os.path.join(self.folder, os.path.basename(s.args[0]))
+            if s.verb == 'template' and os.path.isfile(path):
+                with open(path, encoding='utf-8-sig') as f:
+                    yield f.read()
+
+    def uses_web(self) -> bool:
+        return any(s.verb == 'web' for s in self.unattended)
+
+    def fits(self, php: str) -> bool:
+        return self._fits(php, self.php)
 
     @staticmethod
     def _fits(series: str, limits: str) -> bool:
@@ -89,6 +124,16 @@ class Recipe:
         return ''
 
 
+@dataclass
+class Auto:
+    """Un passo di [Unattended]: N=, N.it= (solo in quella lingua), e un ? prima
+    del comando se il sito va bene anche senza."""
+    verb: str
+    args: list[str]
+    language: str = ''
+    optional: bool = False
+
+
 def parse(path: str) -> Recipe:
     p = configparser.ConfigParser(interpolation=None, delimiters=('=',))
     p.read(path, encoding='utf-8-sig')
@@ -99,7 +144,9 @@ def parse(path: str) -> Recipe:
     out = Recipe(r.get('Name', '').strip(), os.path.dirname(os.path.abspath(path)), r.get('Kind', ''),
                  r.get('Public', ''), r.get('Php', ''), r.get('MariaDB', ''), r.get('MySQL', ''), yes('Database'),
                  yes('AskDatabase'), yes('DataDir'), s.get('Url', ''), s.get('Hash', ''), s.get('GitHub', ''),
-                 s.get('Asset', ''), s.get('Composer', ''), s.get('Strip', '') or 'auto', s.get('Folder', ''))
+                 s.get('Asset', ''), s.get('Composer', ''), s.get('Strip', '') or 'auto', s.get('Folder', ''),
+                 s.get('Version', ''))
+    out.no_dev, out.insecure = (s.get(n, '').strip().lower() in ('true', '1', 'yes') for n in ('NoDev', 'Insecure'))
 
     def bad(it, en):
         raise RecipeError(tr(it, en))
@@ -118,24 +165,43 @@ def parse(path: str) -> Recipe:
         bad(f'Strip non valido: {out.strip}', f'invalid Strip: {out.strip}')
     if out.public and not re.fullmatch(r'[\w.-]*\w(/[\w.-]*\w)*', out.public):
         bad(f'Public non valido: {out.public}', f'invalid Public: {out.public}')
+    if out.version and len(_split(out.version)) != 2:
+        bad('Version non valido', 'invalid Version')
+
+    def step(n, text):
+        verb, _, rest = text.strip().partition(' ')
+        args = _split(rest)
+        low, high = STEPS.get(verb, (0, -1))
+        if not low <= len(args) <= high:
+            bad(f'passo {n} non valido: {verb}', f'invalid step {n}: {verb}')
+        return verb, args
     steps = p['Steps'] if p.has_section('Steps') else {}
     for n in steps:
         if not n.isdigit():
             bad(f'i passi si numerano: {n}', f'steps must be numbered: {n}')
-    for n in sorted(steps, key=int):
-        verb, _, rest = steps[n].strip().partition(' ')
-        args = re.split(r'\s+\|\s+', rest.strip()) if rest.strip() else []
-        low, high = STEPS.get(verb, (0, -1))
-        if not low <= len(args) <= high:
-            bad(f'passo {n} non valido: {verb}', f'invalid step {n}: {verb}')
-        out.steps.append((verb, args))
+    out.steps = [step(n, steps[n]) for n in sorted(steps, key=int)]
+    out.languages = {k.lower(): v.strip() for k, v in p['Languages'].items()} if p.has_section('Languages') else {}
+    auto = dict(p['Unattended']) if p.has_section('Unattended') else {}
+    out.clean = auto.pop('clean', '')
+    for n in auto:
+        if not re.fullmatch(r'\d+(\.[a-z]{2,3}([_-][a-z]{2,8})?)?', n):
+            bad(f'i passi si numerano: {n}', f'steps must be numbered: {n}')
+    for n in sorted(auto, key=lambda x: (int(x.split('.')[0]), x)):
+        text = auto[n].strip()
+        out.unattended.append(Auto(*step(n, text.lstrip('?')), n.partition('.')[2], text.startswith('?')))
     return out
+
+
+def _split(text: str) -> list[str]:
+    return re.split(r'\s+\|\s+', text.strip()) if text.strip() else []
 
 
 def load(layout: Layout, errors: list[str] | None = None) -> dict[str, Recipe]:
     """Incluse e poi dell'utente; quelle sbagliate si saltano e finiscono in errors."""
     out: dict[str, Recipe] = {}
-    order = {n: i for i, n in enumerate(('wordpress', 'joomla', 'moodle', 'e107', 'laravel'))}
+    order = {n: i for i, n in enumerate((
+        'wordpress', 'joomla', 'moodle', 'moodle-4.5', 'moodle-4.1', 'moodle-4.0.5', 'e107', 'phpbb', 'mediawiki',
+        'laravel', 'laravel-12', 'laravel-10'))}
     for folder in (layout.recipes, layout.user_recipes):
         paths = glob.glob(os.path.join(glob.escape(folder), '*.ini'))
         for path in sorted(paths, key=lambda p: (order.get(os.path.basename(p)[:-4].lower(), 99), p.lower())):
@@ -164,11 +230,21 @@ def source(recipe: Recipe) -> tuple[str, str]:
                 return a['browser_download_url'], a['digest'][7:]
         raise DownloadError(tr(f'{recipe.name}: file non trovato nella versione attuale.',
                                f'{recipe.name}: file not found in the current release.'))
-    if recipe.hash.lower() == 'none':
-        return recipe.url, 'none'
-    if recipe.hash.startswith('https://'):
-        return recipe.url, find_hash(get_text(recipe.hash))
-    return recipe.url, recipe.hash
+    url, digest = recipe.url, recipe.hash
+    if recipe.version:
+        page, pattern = _split(recipe.version)
+        m = re.search(pattern, get_text(page))
+        if not m:
+            raise DownloadError(tr(f'{recipe.name}: versione attuale non trovata.',
+                                   f'{recipe.name}: current version not found.'))
+        # {series}: le prime due cifre
+        for a, b in (('{version}', m[1]), ('{series}', '.'.join(m[1].split('.')[:2]))):
+            url, digest = url.replace(a, b), digest.replace(a, b)
+    if digest.lower() == 'none':
+        return url, 'none'
+    if digest.startswith('https://'):
+        return url, find_hash(get_text(digest))
+    return url, digest
 
 
 def find_hash(text: str) -> str:
@@ -177,15 +253,20 @@ def find_hash(text: str) -> str:
 
 
 def install(sites: Sites, recipe: Recipe, name: str, php: str = '', engine: str = '',
-            report: Report = quiet) -> Result:
-    """Crea il sito. In result.warnings cio' che resta da fare all'utente."""
+            report: Report = quiet, unattended: bool | None = None, language: str | None = None) -> Result:
+    """Crea il sito. In result.warnings cio' che resta da fare all'utente.
+    unattended e language: None per i valori delle impostazioni."""
     sites.check_name(name)
     settings, layout = sites.settings, sites.layout
+    unattended = bool(recipe.unattended) and (settings.unattended if unattended is None else unattended)
+    language = settings.site_language if language is None else language
     engine = engine or settings.engine
     problem = recipe.problem(php or settings.php, engine)
     if problem:
         raise ServiceError(problem)
     layout.create()
+    if unattended and recipe.uses_web():        # porta occupata: si sa prima di scaricare
+        sites.servers.start_apache()
     result = Result(name)
     site = Site(name, php=php, engine=engine if recipe.database else '')
     archive = os.path.join(layout.tmp, 'ricetta-' + new_tag())
@@ -194,6 +275,12 @@ def install(sites: Sites, recipe: Recipe, name: str, php: str = '', engine: str 
             folder = made['folder'] = sites.folder(name)
             if recipe.composer:
                 _composer(sites, recipe, site, report)
+                if recipe.insecure:
+                    result.warnings.append(tr(
+                        f'{recipe.name} non riceve più correzioni di sicurezza e ha falle note: va bene per provare su '
+                        'questo PC, non per pubblicare.',
+                        f'{recipe.name} no longer gets security fixes and has known flaws: fine for testing on this '
+                        'PC, not for publishing.'))
             else:
                 url, digest = source(recipe)
                 if digest == 'none':
@@ -221,10 +308,12 @@ def install(sites: Sites, recipe: Recipe, name: str, php: str = '', engine: str 
             if recipe.database:
                 report(tr('Preparo il database', 'Preparing the database'), 0, 0)
                 password = sites.create_db(site, made)[2]
-            Steps(sites, site, recipe, password, report).run()
-            if recipe.database and (recipe.ask_database or not appconfig.read(folder, site.kind)):
+            steps = Steps(sites, site, recipe, password, report, language)
+            steps.run()
+            done = unattended and _unattended(sites, site, steps, result)
+            if recipe.database and ((recipe.ask_database and not done) or not appconfig.read(folder, site.kind)):
                 sites._write_details(site, password)
-            if recipe.ask_database:
+            if recipe.ask_database and not done:
                 result.warnings.append(tr('Nella procedura iniziale servono i dati del database: '
                                           'sono in "Dati del database".',
                                           'The setup asks for the database details: see "Database details".'))
@@ -237,14 +326,43 @@ def install(sites: Sites, recipe: Recipe, name: str, php: str = '', engine: str 
     return result
 
 
+def _unattended(sites: Sites, site: Site, steps: 'Steps', result: Result) -> bool:
+    """Installa anche il programma. Se non riesce rimette tutto come prima: il
+    sito resta e la procedura si finisce nel browser."""
+    recipe = steps.recipe
+    sites.list.put(site)                # Apache deve gia' conoscerlo
+    try:
+        if recipe.uses_web():
+            sites.servers.reload_apache()
+        result.warnings += steps.run_unattended()
+        site.admin = sites.settings.admin_user if recipe.makes_admin() else ''
+        return True
+    except (ServiceError, DbError) as e:
+        result.warnings.append(tr('Installazione automatica non riuscita, si finisce nel browser: ',
+                                  'The automatic setup failed, finish it in the browser: ') + str(e))
+        for name in _split(recipe.clean):
+            path = steps.path(name)
+            if os.path.isfile(path):
+                os.remove(path)
+        client = sites.servers.client(site.engine)
+        for db in site.databases:       # i permessi dell'utente restano
+            client.drop(db)
+            client.create(db)
+        return False
+
+
 # --- passi ---------------------------------------------------------------------
 class Steps:
-    def __init__(self, sites: Sites, site: Site, recipe: Recipe, password: str, report: Report):
+    def __init__(self, sites: Sites, site: Site, recipe: Recipe, password: str, report: Report,
+                 language: str = ''):
         self.sites, self.site, self.recipe, self.report = sites, site, recipe, report
         self.folder, self.password = sites.folder(site.name), password
         self.data = sites.data_folder(site) if site.data else ''
-        url = site.url(sites.settings.http_port)
-        self.values = {'name': site.name, 'url': url, 'host': url.split('//')[1],
+        self.language = (language or 'en').lower()
+        settings, url = sites.settings, site.url(sites.settings.http_port)
+        self.values = {'title': site.name, 'empty': '', 'admin': settings.admin_user, 'admin_email': settings.admin_email,
+                       'admin_password': password, 'lang': recipe.language(self.language) or recipe.language('en'),
+                       'name': site.name, 'url': url, 'host': url.split('//')[1],
                        'folder': self.folder.replace('\\', '/'), 'data': self.data.replace('\\', '/')}
         if site.databases:
             self.values |= {'db': site.databases[0], 'db_user': site.user, 'db_password': password,
@@ -260,8 +378,10 @@ class Steps:
             how, _, name = m[1].rpartition(':')
             if how == 'random' and name.isdigit():
                 return ''.join(secrets.choice(RANDOM) for _ in range(int(name)))
-            if name in self.values and how in ('', 'php'):
-                return appconfig.php_quote(self.values[name]) if how else self.values[name]
+            if how == 'hex' and name.isdigit():
+                return secrets.token_hex(int(name))[:int(name)]
+            if name in self.values and how in FILTERS:
+                return FILTERS[how](self.values[name])
             if strict:
                 raise RecipeError(tr(f'segnaposto sconosciuto: {m[0]}', f'unknown placeholder: {m[0]}'))
             return m[0]
@@ -277,13 +397,34 @@ class Steps:
 
     def run(self) -> None:
         for n, (verb, args) in enumerate(self.recipe.steps, 1):
-            self.report(tr(f'{self.recipe.name}: passo {n} di {len(self.recipe.steps)}',
-                           f'{self.recipe.name}: step {n} of {len(self.recipe.steps)}'), 0, 0)
+            self._step(n, len(self.recipe.steps), verb, args)
+
+    def run_unattended(self) -> list[str]:
+        """I passi di [Unattended]; restituisce gli avvisi di quelli facoltativi."""
+        warnings, english = [], self.recipe.language('en')
+        if not self.recipe.language(self.language):
+            warnings.append(tr(f'{self.recipe.name}: lingua "{self.language}" non prevista, il sito è in inglese.',
+                               f'{self.recipe.name}: language "{self.language}" not available, the site is in English.'))
+        for n, s in enumerate(self.recipe.unattended, 1):
+            if s.language and s.language != self.language:
+                continue
             try:
-                getattr(self, '_' + verb)(*args)
-            except (ServiceError, OSError, UnicodeError) as e:
-                text = str(e).replace(self.password, '***') if self.password else str(e)
-                raise RecipeError(f'{self.recipe.name}, {verb} ({n}): {text}') from None
+                self._step(n, len(self.recipe.unattended), s.verb, s.args)
+            except RecipeError as e:
+                if not s.optional:
+                    raise
+                warnings.append(str(e) + (tr(' - il sito è in inglese.', ' - the site is in English.') if s.language else ''))
+                if s.language:          # senza la sua lingua si va avanti in inglese
+                    self.language, self.values['lang'] = 'en', english
+        return warnings
+
+    def _step(self, n: int, total: int, verb: str, args: list[str]) -> None:
+        self.report(tr(f'{self.recipe.name}: passo {n} di {total}', f'{self.recipe.name}: step {n} of {total}'), 0, 0)
+        try:
+            getattr(self, '_' + verb)(*args)
+        except (ServiceError, OSError, UnicodeError, DownloadError, DbError, archives.ArchiveError) as e:
+            text = str(e).replace(self.password, '***') if self.password else str(e)
+            raise RecipeError(f'{self.recipe.name}, {verb} ({n}): {text}') from None
 
     def _file(self, name: str) -> tuple[str, str]:
         path = self.path(name)
@@ -325,6 +466,93 @@ class Steps:
 
     def _php(self, *args):
         run(self.sites, self.site, [self.fill(a) for a in args], self.folder, self.report)
+
+    def _web(self, path, *fields):
+        """Una richiesta al sito: con dei campi e' un modulo inviato (POST)."""
+        self.report(tr('Installazione in corso', 'Installing'), 0, 0)
+        data = urllib.parse.urlencode([tuple(self.fill(f).split('=', 1)) for f in fields])
+        port = self.sites.settings.http_port
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=600)
+        try:
+            c.request('POST' if fields else 'GET', self.fill(path), data or None, {
+                'Host': self.values['host'],
+                **({'Content-Type': 'application/x-www-form-urlencoded'} if fields else {})})
+            status = c.getresponse().status
+        except http.client.HTTPException as e:
+            raise RecipeError(repr(e)) from None
+        finally:
+            c.close()
+        if status >= 400:
+            raise RecipeError(f'HTTP {status}')
+
+    def _rows(self, table):
+        """Controlla che una tabella abbia delle righe: il programma c'e' davvero."""
+        client = self.sites.servers.client(self.site.engine)
+        if client.sql(f'SELECT COUNT(*) FROM {ident(self.fill(table))}', self.site.databases[0]) == [['0']]:
+            raise RecipeError(tr(f'tabella vuota: {table}', f'empty table: {table}'))
+
+    def _remove(self, *names):
+        for path in map(self.path, names):
+            if os.path.isdir(path):
+                files.remove_tree(path)
+            elif os.path.exists(path):
+                os.remove(path)
+
+    def _unpack(self, source, digest, take=''):
+        """Un archivio sopra i file del sito: un indirizzo, o un file messo
+        dall'utente accanto alle sue ricette."""
+        layout, source = self.sites.layout, self.fill(source)
+        tag = os.path.join(layout.tmp, 'aggiunta-' + new_tag())
+        archive = tag + '.zip'
+        try:
+            if source.startswith('https://'):
+                fetch([source], archive, digest, lambda d, t: self.report(tr('Scarico', 'Downloading'), d, t))
+            else:
+                path = os.path.join(layout.user_recipes, os.path.basename(source))
+                if not os.path.isfile(path):
+                    raise RecipeError(tr(f'manca {path}', f'{path} is missing'))
+                shutil.copyfile(path, archive)
+            archives.extract(layout, archive, tag, lambda d, t: self.report(
+                tr('Estraggo', 'Extracting'), d, t), take, 'auto')
+            shutil.copytree(tag, self.folder, dirs_exist_ok=True)
+        finally:
+            os.path.exists(archive) and os.remove(archive)
+            files.remove_tree(tag)
+
+    def _joomla_language(self, lang):
+        """Il pacchetto ufficiale per questa versione di Joomla, reso predefinito."""
+        lang = self.fill(lang)
+        if lang == 'en-GB':
+            return
+        with open(os.path.join(self.folder, 'administrator', 'manifests', 'files', 'joomla.xml'), encoding='utf-8') as f:
+            version = _tag(f.read(), 'version')
+        m = re.search(r'element="pkg_' + re.escape(lang) + r'"[^>]*detailsurl="(https://update\.joomla\.org/[^"]+)"',
+                      get_text(JOOMLA_LANGUAGES % version.split('.')[0]))
+        updates = re.findall(r'<update>.*?</update>', get_text(m[1]), re.S) if m else []
+        if not updates:
+            raise RecipeError(tr(f'lingua non trovata: {lang}', f'language not found: {lang}'))
+        # la traduzione di questa versione, oppure la piu' recente
+        found = next((u for u in updates if _tag(u, 'version').startswith(version + '.')), updates[0])
+        path = os.path.join(self.folder, 'tmp', f'{lang}.zip')
+        fetch([_tag(found, 'downloadurl')], path, _tag(found, 'sha256'),
+              lambda d, t: self.report(tr('Scarico la lingua', 'Downloading the language'), d, t))
+        try:
+            self._php('cli/joomla.php', 'extension:install', '--path=' + path.replace('{', '{{').replace('}', '}}'))
+        finally:
+            os.path.exists(path) and os.remove(path)     # di solito lo toglie Joomla
+        cfg = appconfig.read(self.folder, 'Joomla')
+        value = json.dumps({'administrator': lang, 'site': lang}).replace("'", '')
+        self.sites.servers.client(self.site.engine).sql(
+            f"UPDATE {ident(cfg.prefix + 'extensions')} SET params='{value}' WHERE element='com_languages'", cfg.name)
+
+
+FILTERS = {'': str, 'php': appconfig.php_quote, 'url': lambda v: urllib.parse.quote(v, safe=''),
+           'yaml': lambda v: "'" + v.replace("'", "''") + "'"}
+
+
+def _tag(xml: str, name: str) -> str:
+    m = re.search(rf'<{name}\b[^>]*>\s*([^<]*?)\s*</{name}>', xml)
+    return html.unescape(m[1]) if m else ''
 
 
 # --- Composer ------------------------------------------------------------------
@@ -410,13 +638,16 @@ def _composer(sites: Sites, recipe: Recipe, site: Site, report: Report) -> None:
         run(sites, site, [phar, *args, '--no-interaction', '--no-ansi'], cwd, report)
     step(sites.layout.sites, 'create-project', '--prefer-dist', '--no-install', '--no-scripts', '--no-progress',
          recipe.composer, site.name)
-    step(folder, 'install', '--prefer-dist', '--no-autoloader', '--no-scripts', '--no-progress')
+    if recipe.insecure:                 # altrimenti Composer rifiuta i pacchetti con falle note
+        step(folder, 'config', 'policy.advisories.block', 'false')
+    dev = ['--no-dev'] if recipe.no_dev else []
+    step(folder, 'install', '--prefer-dist', '--no-autoloader', '--no-scripts', '--no-progress', *dev)
     files.warm(folder, lambda d, t: report(tr('Controllo dei file', 'Checking files'), d, t))
     with open(os.path.join(folder, 'composer.json'), encoding='utf-8') as f:
         scripts = json.load(f).get('scripts', {})
     if 'post-root-package-install' in scripts:
         step(folder, 'run-script', 'post-root-package-install')
-    step(folder, 'dump-autoload')
+    step(folder, 'dump-autoload', *dev)
     # Se la ricetta ha dei passi li fa lei, con il database vero (Laravel).
     if not recipe.steps and 'post-create-project-cmd' in scripts:
         step(folder, 'run-script', 'post-create-project-cmd')

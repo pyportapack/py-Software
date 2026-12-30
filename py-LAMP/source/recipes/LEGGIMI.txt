@@ -11,7 +11,8 @@ ti fidi.
 
 [Recipe]
 Name=        nome mostrato (obbligatorio)
-Kind=        WordPress, Joomla, Moodle, e107, Laravel, PHP...; vuoto: riconosciuto
+Kind=        WordPress, Joomla, Moodle, e107, phpBB, MediaWiki, Laravel, PHP...;
+             vuoto: riconosciuto
 Public=      sottocartella pubblica (public); vuoto: riconosciuta
 Php=         versione minima, o minima-massima (8.2-8.4); lo stesso per
 MariaDB=     MariaDB e
@@ -26,7 +27,12 @@ Hash=        impronta SHA-256 o SHA-1, o l'indirizzo che la pubblica;
              none: nessun controllo (il pannello lo segnala)
 GitHub=      progetto/nome: ultima versione pubblicata, con
 Asset=       espressione regolare del nome del file
-Composer=    pacchetto da creare con Composer
+Version=     INDIRIZZO | ESPRESSIONE: legge il numero di versione da una pagina; in
+             Url e Hash diventa {version} (5.3.2) e {series} (5.3)
+Composer=    pacchetto da creare con Composer (gruppo/nome, o gruppo/nome:^10.0)
+NoDev=       true: senza i pacchetti che servono solo a sviluppare il programma
+Insecure=    true: accetta anche pacchetti con falle note, per versioni non piu'
+             seguite (il pannello lo segnala)
              e, per gli archivi:
 Strip=       livelli di cartelle da togliere: 0 nessuno, 1 il primo, 2 i primi
              due...; auto (predefinito): la cartella che contiene tutto, se c'e'
@@ -42,13 +48,36 @@ N=replace FILE | VECCHIO | NUOVO         sostituisce un testo (\n a capo, \t tab
 N=env FILE | NOME | VALORE    imposta una riga NOME=VALORE
 N=php ARG | ARG...            avvia il PHP del sito nella sua cartella
 
+N=remove A | B...             toglie file e cartelle
+N=web /PAGINA | CAMPO=VALORE...          apre una pagina del sito; con i campi
+                              li invia come un modulo
+N=rows TABELLA                errore se la tabella manca o e' vuota
+N=unpack INDIRIZZO | HASH | CARTELLA     estrae un archivio sopra il sito; senza
+                              https:// e' un file messo in User\LAMP\recipes
+
+[Languages]  il nome che il programma da' alle lingue: it=it_IT, en=en_US...
+             Una lingua che manca qui diventa inglese.
+
+[Unattended] passi in piu', dopo [Steps] e con il sito acceso, per averlo gia'
+             pronto all'uso. Si saltano se nella finestra "Nuovo sito" si toglie
+             "Crea gia' pronto all'uso".
+N=...        come in [Steps]
+N.it=...     solo per quella lingua
+N=?...       facoltativo: se non riesce si avvisa e si prosegue
+Clean=A | B  file da togliere se un passo non riesce: il database torna vuoto e
+             la procedura iniziale si fa nel browser
+
 I percorsi partono dalla cartella del sito e non possono uscirne; {data}/...
 indica la cartella dei dati.
 
 SEGNAPOSTO, nei passi e nei modelli
 {name} {url} {host} {folder} {data} {db} {db_user} {db_password} {db_host}
 {db_port} {db_type} (mariadb o mysql) {random:N} (N caratteri casuali)
-{php:data} lo stesso valore fra apici, pronto per un file PHP
+{hex:N} (N cifre esadecimali casuali) {empty} (niente)
+{title} {admin} {admin_password} {admin_email} {lang}   per [Unattended]; la
+password dell'amministratore e' quella del database
+{php:data} {yaml:data} {url:data} lo stesso valore pronto per un file PHP, un file
+YAML o un indirizzo
 Nei passi una graffa vera si scrive doppia: {{ }}. Nei modelli restano come sono.
 
 ESEMPIO

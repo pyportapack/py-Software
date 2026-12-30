@@ -13,6 +13,7 @@ DEFAULT_ENGINE = 'mariadb-11.8'
 # Utente e password proteggono un sito dagli altri siti, non dalla rete: i server
 # rispondono solo a questo PC. Dalle opzioni se ne puo' scegliere un'altra.
 DB_PASSWORD = '1Pa$$w0rd'
+ADMIN, ADMIN_EMAIL = 'admin', 'admin@example.com'      # dei siti creati gia' pronti
 NAME_RE = re.compile(r'[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?')
 
 
@@ -48,12 +49,17 @@ class Settings:
     language: str = ''              # vuota: quella di Windows
     start_servers: bool = False     # avvia i server all'apertura del pannello
     db_password: str = field(default='', repr=False)     # vuota: DB_PASSWORD
+    unattended: bool = True         # i siti nuovi nascono gia' pronti all'uso
+    site_language: str = ''         # lingua dei siti nuovi; vuota: inglese
+    admin_user: str = ADMIN
+    admin_email: str = ADMIN_EMAIL
     engine_ports: dict[str, int] = field(default_factory=dict)      # porte degli altri motori
 
     _KEYS = {'HttpPort': 'http_port', 'DbPort': 'db_port', 'Php': 'php', 'Engine': 'engine',
              'Mailpit': 'mail', 'Redis': 'redis', 'MailPort': 'mail_port', 'MailWebPort': 'mail_web_port',
              'RedisPort': 'redis_port', 'Language': 'language', 'StartServers': 'start_servers',
-             'DbPassword': 'db_password'}
+             'DbPassword': 'db_password', 'Unattended': 'unattended', 'SiteLanguage': 'site_language',
+             'AdminUser': 'admin_user', 'AdminEmail': 'admin_email'}
 
     @classmethod
     def load(cls, path: str) -> 'Settings':
@@ -72,6 +78,9 @@ class Settings:
                         setattr(s, name, int(raw))
                 elif name == 'db_password':
                     s.db_password = raw if valid_password(raw) else ''
+                elif name in VALID:
+                    if VALID[name](raw):
+                        setattr(s, name, raw)
                 elif raw or name == 'language':
                     setattr(s, name, raw)
         if p.has_section('EnginePorts'):
@@ -122,6 +131,7 @@ class Site:
     databases: list[str] = field(default_factory=list)
     user: str = ''              # utente del database creato da py-LAMP
     origin: str = ''            # da dove e' stato importato
+    admin: str = ''             # amministratore creato da py-LAMP
     data: bool = False          # ha dati fuori dal sito, in User\\LAMP\\data\\<sito>
 
     def url(self, port: int) -> str:
@@ -132,6 +142,22 @@ def valid_password(text: str) -> bool:
     """Finisce nei file dei siti (PHP, .env): niente spazi, virgolette e barre
     rovesciate, che ogni formato scrive a modo suo."""
     return bool(re.fullmatch(r'''[!-~]{1,64}''', text)) and not re.search(r'''["'\\`]''', text)
+
+
+def valid_admin(text: str) -> bool:
+    """Va bene per tutti i programmi: Moodle vuole solo minuscole."""
+    return bool(re.fullmatch(r'[a-z][a-z0-9_]{2,19}', text))
+
+
+def valid_email(text: str) -> bool:
+    return bool(re.fullmatch(r'[\w.+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}', text, re.A))
+
+
+def valid_language(text: str) -> bool:
+    return bool(re.fullmatch(r'([a-z]{2,3}([_-][A-Za-z]{2,8})?)?', text))
+
+
+VALID = {'site_language': valid_language, 'admin_user': valid_admin, 'admin_email': valid_email}
 
 
 def valid_name(name: str) -> bool:
@@ -168,7 +194,7 @@ class SiteList:
             self.sites[name] = Site(
                 name, o.get('Public', ''), o.get('Php', ''), o.get('Kind', ''), o.get('Engine', ''),
                 [d for d in o.get('Databases', '').split('|') if d], o.get('User', ''), o.get('Origin', ''),
-                o.get('Data', '') == 'true')
+                o.get('Admin', ''), o.get('Data', '') == 'true')
 
     def __iter__(self):
         return iter(sorted(self.sites.values(), key=lambda s: s.name))
@@ -193,6 +219,6 @@ class SiteList:
         p = _parser()
         for s in self:
             p[s.name] = {'Public': s.public, 'Php': s.php, 'Kind': s.kind, 'Engine': s.engine,
-                         'Databases': '|'.join(s.databases), 'User': s.user, 'Origin': s.origin,
+                         'Databases': '|'.join(s.databases), 'User': s.user, 'Origin': s.origin, 'Admin': s.admin,
                          'Data': 'true' if s.data else ''}
         _save(p, self.path)

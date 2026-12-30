@@ -237,7 +237,7 @@ def _info(path: str) -> configparser.ConfigParser | None:
 def saved(path: str) -> dict[str, str]:
     """I dati di un sito salvato da py-LAMP; vuoto se e' un altro archivio."""
     ini = _info(path)
-    keys = ('Name', 'Kind', 'Public', 'Php', 'Engine', 'Databases', 'Url', 'Folder')
+    keys = ('Name', 'Kind', 'Public', 'Php', 'Admin', 'Engine', 'Databases', 'Url', 'Folder')
     return {k: ini['Site'].get(k, '') for k in keys} if ini else {}
 
 

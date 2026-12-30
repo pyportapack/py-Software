@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # Parte di py-LAMP (GPL v3 o successiva).
 """Lettura e modifica dei file con i dati del database: wp-config.php di
-WordPress, .env di Laravel, configuration.php di Joomla, config.php di Moodle,
-e107_config.php di e107."""
+WordPress, .env di Laravel, configuration.php di Joomla, config.php di Moodle
+e di phpBB, e107_config.php di e107, LocalSettings.php di MediaWiki."""
 from __future__ import annotations
 
 import os
@@ -24,7 +24,14 @@ class DbConfig:
 
 
 FILES = {'WordPress': 'wp-config.php', 'Laravel': '.env', 'Joomla': 'configuration.php',
-         'Moodle': 'config.php', 'e107': 'e107_config.php'}
+         'Moodle': 'config.php', 'e107': 'e107_config.php', 'phpBB': 'config.php',
+         'MediaWiki': 'LocalSettings.php'}
+# Nei database degli altri gli indirizzi si cambiano; qui no: Laravel e' codice
+# dell'utente, MediaWiki controlla l'impronta delle pagine.
+NO_REPLACE = ('Laravel', 'MediaWiki')
+ADMIN_PAGES = {'WordPress': '/wp-admin/', 'Joomla': '/administrator/', 'Moodle': '/login/index.php',
+               'e107': '/e107_admin/admin.php', 'phpBB': '/ucp.php?mode=login',
+               'MediaWiki': '/index.php?title=Special:UserLogin'}
 _STR = r"""(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")"""
 
 
@@ -66,6 +73,10 @@ def _moodle(name: str) -> re.Pattern:
     return re.compile(r'\$CFG->' + name + r'\s*=\s*' + _STR)
 
 
+def _var(name: str) -> re.Pattern:
+    return re.compile(r'\$' + name + r'\s*=\s*' + _STR)
+
+
 def _e107(name: str) -> re.Pattern:
     """$mySQLuser = '...' oppure, nelle versioni nuove, 'user' => '...'."""
     old, new = name.split('|')
@@ -77,11 +88,15 @@ E107 = {'name': 'mySQLdefaultdb|db', 'user': 'mySQLuser|user', 'password': 'mySQ
         'host': 'mySQLserver|server', 'prefix': 'mySQLprefix|prefix'}
 WP = {'name': 'DB_NAME', 'user': 'DB_USER', 'password': 'DB_PASSWORD', 'host': 'DB_HOST'}
 JOOMLA = {'name': 'db', 'user': 'user', 'password': 'password', 'host': 'host', 'prefix': 'dbprefix'}
+PHPBB = {'name': 'dbname', 'user': 'dbuser', 'password': 'dbpasswd', 'host': 'dbhost', 'prefix': 'table_prefix'}
+MEDIAWIKI = {'name': 'wgDBname', 'user': 'wgDBuser', 'password': 'wgDBpassword', 'host': 'wgDBserver',
+             'prefix': 'wgDBprefix'}
 ENV = {'name': 'DB_DATABASE', 'user': 'DB_USERNAME', 'password': 'DB_PASSWORD', 'host': 'DB_HOST'}
 
 
 PHP_KINDS = {'WordPress': (_define, WP), 'Joomla': (_joomla, JOOMLA),
-             'Moodle': (_moodle, MOODLE), 'e107': (_e107, E107)}
+             'Moodle': (_moodle, MOODLE), 'e107': (_e107, E107),
+             'phpBB': (_var, PHPBB), 'MediaWiki': (_var, MEDIAWIKI)}
 
 
 def _patterns(kind: str) -> dict[str, re.Pattern]:
@@ -162,10 +177,12 @@ def update(folder: str, kind: str, values: dict[str, str], port: int = 3306) -> 
             new = env_set(new, ENV[key], value)
         new = env_set(env_set(new, 'DB_HOST', '127.0.0.1'), 'DB_PORT', str(port))
     else:
-        host = '127.0.0.1' if port == 3306 else f'127.0.0.1:{port}'
+        host = '127.0.0.1' if port == 3306 or kind == 'phpBB' else f'127.0.0.1:{port}'
         new = _php_edit(text, _patterns(kind), {**values, 'host': host})
         if kind == 'Moodle':        # la porta e' un'opzione a parte, che vince sull'host
             new = re.sub(r'''(['"]dbport['"]\s*=>\s*)(?:'[^']*'|"[^"]*"|\d+)''', lambda m: m[1] + str(port), new)
+        elif kind == 'phpBB':
+            new = _php_edit(new, {'x': _var('dbport')}, {'x': str(port)})
     if new != text:
         _write(path, new)
     return True
@@ -193,6 +210,8 @@ def set_url(folder: str, kind: str, url: str) -> None:
             new = _php_edit(text, {'x': _joomla('live_site')}, {'x': url})
     elif kind == 'Moodle':
         new = _php_edit(text, {'x': _moodle('wwwroot')}, {'x': url})
+    elif kind == 'MediaWiki':
+        new = _php_edit(text, {'x': _var('wgServer')}, {'x': url})
     if new != text:
         _write(path, new)
 

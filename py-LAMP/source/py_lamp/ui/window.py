@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout
                                QPushButton, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
 from .. import NAME, VERSION
-from ..core import archives, downloads, recipes
+from ..core import appconfig, archives, downloads, recipes
 from ..core.config import write_text
 from ..core.files import Cancelled
 from ..core.layout import Layout
@@ -403,7 +403,7 @@ class Window(QMainWindow):
     def site_menu(self, site: Site, parent) -> QMenu:
         m = QMenu(parent)
         m.addAction(tr('Apri nel browser', 'Open in the browser'), lambda: self.open_site(site))
-        if site.kind == 'WordPress':
+        if site.kind in appconfig.ADMIN_PAGES:
             m.addAction(tr('Apri l\'amministrazione', 'Open the dashboard'), lambda: self.open_admin(site))
         m.addAction(tr('Apri la cartella', 'Open the folder'), lambda: self.open_folder(site))
         a = m.addAction(tr('Apri il terminale', 'Open a terminal'), lambda: self.terminal(site))
@@ -431,7 +431,7 @@ class Window(QMainWindow):
     def open_admin(self, site: Site) -> None:
         if self.servers.apache_on or self.attempt(
                 tr('Avvio i server', 'Starting the servers'), lambda report: self.servers.start()):
-            webbrowser.open(site.url(self.settings.http_port) + '/wp-admin/')
+            webbrowser.open(site.url(self.settings.http_port) + appconfig.ADMIN_PAGES[site.kind])
 
     def open_folder(self, site: Site) -> None:
         folder = self.ops.folder(site.name)
@@ -578,6 +578,8 @@ class Window(QMainWindow):
             return
         s.start_servers, s.language = d.auto.isChecked(), d.lang.currentData()
         s.db_password = d.password.text() if d.own.isChecked() else ''
+        s.unattended, s.site_language = d.ready.isChecked(), d.site_language.currentData()
+        s.admin_user, s.admin_email = d.admin.text(), d.email.text()
         s.save(self.layout_.settings)
         ports = (d.http.value(), d.db.value())
         if ports != (s.http_port, s.db_port):

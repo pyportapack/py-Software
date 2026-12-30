@@ -152,10 +152,47 @@ class Recipes(unittest.TestCase):
 
     def test_known(self):
         errors = []
-        self.assertEqual(list(recipes.load(self.layout, errors)), ['WordPress', 'Joomla', 'Moodle', 'e107', 'Laravel'])
+        self.assertEqual(list(recipes.load(self.layout, errors)), ['WordPress', 'Joomla', 'Moodle', 'Moodle 4.5 LTS', 'Moodle 4.1 LTS',
+                         'Moodle 4.0.5', 'e107', 'phpBB', 'MediaWiki', 'Laravel', 'Laravel 12', 'Laravel 10'])
         self.assertEqual(errors, [])
         for r in self.all.values():
-            self.assertEqual(r.problem('8.4', 'mariadb-11.8'), '', r.name)
+            php = {'Moodle 4.5 LTS': '8.3', 'Moodle 4.1 LTS': '8.1', 'Moodle 4.0.5': '8.0', 'Laravel 10': '8.3'}.get(r.name, '8.4')
+            self.assertEqual(r.problem(php, 'mariadb-11.8'), '', r.name)
+            self.assertEqual(r.fits('8.4'), php == '8.4', r.name)
+            self.assertEqual(r.makes_admin(), not r.name.startswith('Laravel'), r.name)
+
+    def test_languages(self):
+        self.assertEqual([self.all[n].language(c) for n, c in (
+            ('WordPress', 'it'), ('Joomla', 'it'), ('e107', 'it'), ('Moodle', 'it'))], ['it_IT', 'it-IT', 'Italian', 'it'])
+        self.assertEqual(self.all['WordPress'].language(''), self.all['WordPress'].language('en'))
+
+    def test_unattended(self):
+        self.write('auto.ini', '[Recipe]\nName=Auto\n[Source]\nUrl=https://e.com/a.zip\nHash=none\n'
+                               '[Languages]\nen=English\nit=Italian\n[Unattended]\nClean=a.php\n'
+                               '1.it=?unpack manca.zip | none\n1.fr=?unpack altro.zip | none\n'
+                               '2=copy uno | {lang}\n3=?copy non-esiste | b\n')
+        s = self.steps(recipes.load(self.layout, [])['Auto'])
+        with open(os.path.join(s.folder, 'uno'), 'w') as f:
+            f.write('x')
+        s.language, s.values['lang'] = 'it', 'Italian'
+        warnings = s.run_unattended()
+        self.assertEqual(len(warnings), 2)          # manca il pacchetto italiano, e il passo 3
+        self.assertTrue(os.path.isfile(os.path.join(s.folder, 'English')))
+
+    def test_unattended_fails(self):
+        """Se non riesce il sito resta, con il database vuoto e senza i file a meta'."""
+        self.write('auto.ini', '[Recipe]\nName=Auto\n[Source]\nUrl=https://e.com/a.zip\nHash=none\n'
+                               '[Unattended]\nClean=a.php\n1=copy uno | a.php\n2=copy {admin} | b\n')
+        s = self.steps(recipes.load(self.layout, [])['Auto'])
+        with open(os.path.join(s.folder, 'uno'), 'w') as f:
+            f.write('x')
+        result = recipes.Result('prova')
+        self.assertFalse(recipes._unattended(s.sites, s.site, s, result))
+        self.assertFalse(os.path.exists(os.path.join(s.folder, 'a.php')))
+        self.assertEqual((s.site.admin, len(result.warnings)), ('', 1))
+        client = s.sites.servers.client()
+        client.drop.assert_called_once_with('prova')
+        client.create.assert_called_once_with('prova')
 
     def test_user_recipe(self):
         self.write('mia.ini', '[Recipe]\nName=Mia\n[Source]\nUrl=https://e.com/a.7z\nHash=none\nStrip=2\n'
@@ -175,6 +212,7 @@ class Recipes(unittest.TestCase):
         site = Site('prova', engine=engine, databases=['prova'], user='prova', data=recipe.data_dir)
         sites = mock.Mock(layout=self.layout)
         sites.settings.http_port = 8080
+        sites.settings.admin_user, sites.settings.admin_email = 'admin', 'admin@example.com'
         sites.folder = lambda name: os.path.join(self.layout.sites, name)
         sites.data_folder = lambda s: os.path.join(self.layout.data, s.name)
         sites.port = lambda s: 3307
